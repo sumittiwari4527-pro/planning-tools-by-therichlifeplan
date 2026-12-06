@@ -549,7 +549,7 @@ export default function App() {
         {page === "product" && routeProduct?.slug === "digital-product-playbook" && <DigitalProductPlaybookPage />}
         {page === "product" && routeProduct?.slug === "my-fun-learning-activity-book" && <KidsActivityBookPage onBack={() => routerNavigate(PRODUCTS_ROUTE)} />}
 
-        {page === "product" && routeProduct && routeProduct.slug !== "digital-product-playbook" && !parkingBuilderMode && !moneyFlowCheckoutMode && (
+        {page === "product" && routeProduct && routeProduct.slug !== "digital-product-playbook" && routeProduct.slug !== "my-fun-learning-activity-book" && !parkingBuilderMode && !moneyFlowCheckoutMode && (
           <ProductDetailPage product={routeProduct} onBack={() => routerNavigate(PRODUCTS_ROUTE)} onPrimaryAction={routeProduct.slug === "smart-parking-sticker" ? () => routerNavigate(`${productPath(routeProduct.slug)}?mode=builder`) : routeProduct.slug === "moneyflow-budget-planner" ? () => routerNavigate(`${productPath(routeProduct.slug)}?checkout=1`) : undefined} onAlreadyPurchased={routeProduct.slug === "smart-parking-sticker" ? () => routerNavigate(PARKING_ACTIVATION_ROUTE) : undefined} />
         )}
 
