@@ -1,5 +1,5 @@
 export type ProductCategory = "AI" | "Money" | "Productivity" | "Health" | "Family & Kids";
-export type ProductType = "ebook" | "template" | "printable" | "tool";
+export type ProductType = "ebook" | "template" | "printable" | "tool" | "book";
 
 export interface Product {
   id: string;

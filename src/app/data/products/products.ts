@@ -1,6 +1,8 @@
 import type { Product } from "../../features/products/types";
 
 export const products: Product[] = [
+  { id: "mira-and-the-moonlit-mermaid", slug: "mira-and-the-moonlit-mermaid", name: "Mira and the Moonlit Mermaid", shortDescription: "A gentle ocean adventure about friendship, courage, kindness and caring for the sea.", category: "Family & Kids", type: "book", price: 0, currency: "INR", coverLabel: "MIRA AND THE\nMOONLIT MERMAID", coverAccent: "#087eaa", featured: true, badge: "NEW", isFree: false, href: "/products/mira-and-the-moonlit-mermaid", purchaseUrl: "https://www.amazon.com/dp/B0HTF4NYGF" },
+
   {
     id: "ai-life-upgrade",
     slug: "ai-life-upgrade",
