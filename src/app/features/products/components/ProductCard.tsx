@@ -10,11 +10,12 @@ const typeLabels: Record<Product["type"], string> = {
   template: "Template",
   printable: "Printable",
   tool: "Digital Tool",
+  book: "Amazon Book",
 };
 
 export function ProductCard({ product, onOpen }: { product: Product; onOpen: (product: Product) => void }) {
   const visitorCurrency = detectVisitorCurrency();
-  const localizedPlaybookPrice = product.slug === "digital-product-playbook" && visitorCurrency === "USD"
+  const localizedPlaybookPrice = product.slug === "my-fun-learning-activity-book" ? "Paperback on Amazon" : product.slug === "digital-product-playbook" && visitorCurrency === "USD"
     ? "$9.99"
     : `₹${product.price.toLocaleString("en-IN")}`;
   return (
