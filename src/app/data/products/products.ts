@@ -1,6 +1,8 @@
 import type { Product } from "../../features/products/types";
 
 export const products: Product[] = [
+  { id: "my-fun-learning-activity-book", slug: "my-fun-learning-activity-book", name: "My Fun Learning Activity Book", shortDescription: "A playful preschool activity workbook for children ages 3+, with tracing, counting, colours, shapes, matching, mazes and early learning activities.", category: "Family & Kids", type: "book", price: 0, currency: "INR", coverLabel: "MY FUN\nLEARNING\nACTIVITY BOOK", coverAccent: "#f59e0b", featured: true, badge: "NEW", isFree: false, href: "/products/my-fun-learning-activity-book", purchaseUrl: "https://www.amazon.com/dp/B0HTF4NYGF" },
+
   {
     id: "ai-life-upgrade",
     slug: "ai-life-upgrade",
