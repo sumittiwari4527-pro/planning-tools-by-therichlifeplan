@@ -10,16 +10,24 @@ const faq = [
   { question: "What is Mira and the Moonlit Mermaid about?", answer: "It is a gentle ocean adventure about friendship, courage, kindness and caring for the sea." },
   { question: "Who is the author?", answer: "The Amazon listing identifies Summit Kumar Tiwari as the author." },
   { question: "Where can I buy the book?", answer: "The book is listed on Amazon. Visit the product page to check the current price, available formats and delivery options for your location." },
-  { question: "Can I order it outside the United States?", answer: "Amazon marketplace availability, shipping and import charges vary by country. Use the Amazon store links on this page to check availability in your region." },
+  { question: "Which Amazon marketplaces list this book?", answer: "The KDP marketplace list supplied for this title shows the US, UK, Germany, France, Spain, Italy, Netherlands, Poland, Sweden, Belgium, Ireland, Japan, Canada and Australia. Use the matching Amazon store link to search the title and confirm its local listing." },
 ];
 
 const stores = [
-  ["United States", "https://www.amazon.com/dp/B0HTF4NYGF"],
-  ["United Kingdom", "https://www.amazon.co.uk/dp/B0HTF4NYGF"],
-  ["Canada", "https://www.amazon.ca/dp/B0HTF4NYGF"],
-  ["India", "https://www.amazon.in/dp/B0HTF4NYGF"],
-  ["Germany", "https://www.amazon.de/dp/B0HTF4NYGF"],
-  ["Australia", "https://www.amazon.com.au/dp/B0HTF4NYGF"],
+  ["United States", "https://www.amazon.com/s?k=Mira+and+the+Moonlit+Mermaid"],
+  ["United Kingdom", "https://www.amazon.co.uk/s?k=Mira+and+the+Moonlit+Mermaid"],
+  ["Germany", "https://www.amazon.de/s?k=Mira+and+the+Moonlit+Mermaid"],
+  ["France", "https://www.amazon.fr/s?k=Mira+and+the+Moonlit+Mermaid"],
+  ["Spain", "https://www.amazon.es/s?k=Mira+and+the+Moonlit+Mermaid"],
+  ["Italy", "https://www.amazon.it/s?k=Mira+and+the+Moonlit+Mermaid"],
+  ["Netherlands", "https://www.amazon.nl/s?k=Mira+and+the+Moonlit+Mermaid"],
+  ["Poland", "https://www.amazon.pl/s?k=Mira+and+the+Moonlit+Mermaid"],
+  ["Sweden", "https://www.amazon.se/s?k=Mira+and+the+Moonlit+Mermaid"],
+  ["Belgium", "https://www.amazon.com.be/s?k=Mira+and+the+Moonlit+Mermaid"],
+  ["Ireland", "https://www.amazon.ie/s?k=Mira+and+the+Moonlit+Mermaid"],
+  ["Japan", "https://www.amazon.co.jp/s?k=Mira+and+the+Moonlit+Mermaid"],
+  ["Canada", "https://www.amazon.ca/s?k=Mira+and+the+Moonlit+Mermaid"],
+  ["Australia", "https://www.amazon.com.au/s?k=Mira+and+the+Moonlit+Mermaid"],
 ];
 
 export function KidsActivityBookPage({ onBack }: { onBack: () => void }) {
@@ -68,8 +76,8 @@ export function KidsActivityBookPage({ onBack }: { onBack: () => void }) {
             </ul>
           </div>
           <aside className="rounded-3xl bg-[#103b59] p-7 text-white shadow-sm sm:p-9">
-            <h2 className="text-2xl font-extrabold">Find your Amazon store</h2>
-            <p className="mt-4 leading-7 text-slate-200">Choose a marketplace to check whether this edition is available for your region. Amazon confirms local availability, price and delivery at checkout.</p>
+            <h2 className="text-2xl font-extrabold">Available Amazon marketplaces</h2>
+            <p className="mt-4 leading-7 text-slate-200">The KDP marketplace availability list for this title includes the countries below. Select your local Amazon store and search for the book; local listing, price and delivery are confirmed by Amazon.</p>
             <div className="mt-6 grid grid-cols-2 gap-2">
               {stores.map(([label, url]) => <a key={label} href={url} target="_blank" rel="noopener noreferrer" className="rounded-xl border border-white/20 px-3 py-3 text-center text-sm font-semibold hover:bg-white/10">{label}</a>)}
             </div>
