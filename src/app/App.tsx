@@ -210,7 +210,7 @@ export default function App() {
           title: routeProduct.name,
           description: routeProduct.shortDescription,
           url: productPath(routeProduct.slug),
-          image: routeProduct.slug === "digital-product-playbook" ? "https://richlifetools.com/images/digital-product-playbook-cover.webp" : undefined,
+          image: routeProduct.slug === "digital-product-playbook" ? "https://richlifetools.com/images/digital-product-playbook-cover.webp" : routeProduct.slug === "mira-and-the-moonlit-mermaid" ? "https://images-na.ssl-images-amazon.com/images/P/B0HTF4NYGF.01._SCLZZZZZZZ_.jpg" : undefined,
         }
       : {
           title: "Product Not Found",
