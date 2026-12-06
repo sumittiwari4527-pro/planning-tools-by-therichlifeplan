@@ -370,7 +370,7 @@ export default function App() {
               </div>
 
               {(() => {
-                const readySlugs = new Set(["digital-product-playbook", "smart-parking-sticker", "moneyflow-budget-planner", "my-fun-learning-activity-book"]);
+                const readySlugs = new Set(["digital-product-playbook", "smart-parking-sticker", "moneyflow-budget-planner", "mira-and-the-moonlit-mermaid"]);
                 const readyProducts = products.filter((product) => readySlugs.has(product.slug));
 
                 return (
@@ -392,7 +392,7 @@ export default function App() {
 
             <section className="bg-[#4f46e5] mx-4 sm:mx-8 lg:mx-16 rounded-3xl mb-24 px-8 py-10">
               <div className="grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
-                {[{ num: String(tools.length), label: "Precision tools" }, { num: String(articles.length), label: "In-depth articles" }, { num: "100%", label: "Free to use" }, { num: String(products.filter((product) => ["digital-product-playbook", "smart-parking-sticker", "moneyflow-budget-planner", "my-fun-learning-activity-book"].includes(product.slug)).length), label: "Digital products" }].map(s => (
+                {[{ num: String(tools.length), label: "Precision tools" }, { num: String(articles.length), label: "In-depth articles" }, { num: "100%", label: "Free to use" }, { num: String(products.filter((product) => ["digital-product-playbook", "smart-parking-sticker", "moneyflow-budget-planner", "mira-and-the-moonlit-mermaid"].includes(product.slug)).length), label: "Digital products" }].map(s => (
                   <div key={s.label}>
                     <div className="text-4xl font-bold text-white" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>{s.num}</div>
                     <div className="text-indigo-300 text-sm mt-1">{s.label}</div>
@@ -547,9 +547,9 @@ export default function App() {
         {page === "product" && routeProduct?.slug === "moneyflow-budget-planner" && moneyFlowCheckoutMode && <MoneyFlowCheckout onBack={() => routerNavigate(productPath("moneyflow-budget-planner"))} />}
 
         {page === "product" && routeProduct?.slug === "digital-product-playbook" && <DigitalProductPlaybookPage />}
-        {page === "product" && routeProduct?.slug === "my-fun-learning-activity-book" && <KidsActivityBookPage onBack={() => routerNavigate(PRODUCTS_ROUTE)} />}
+        {page === "product" && routeProduct?.slug === "mira-and-the-moonlit-mermaid" && <KidsActivityBookPage onBack={() => routerNavigate(PRODUCTS_ROUTE)} />}
 
-        {page === "product" && routeProduct && routeProduct.slug !== "digital-product-playbook" && routeProduct.slug !== "my-fun-learning-activity-book" && !parkingBuilderMode && !moneyFlowCheckoutMode && (
+        {page === "product" && routeProduct && routeProduct.slug !== "digital-product-playbook" && routeProduct.slug !== "mira-and-the-moonlit-mermaid" && !parkingBuilderMode && !moneyFlowCheckoutMode && (
           <ProductDetailPage product={routeProduct} onBack={() => routerNavigate(PRODUCTS_ROUTE)} onPrimaryAction={routeProduct.slug === "smart-parking-sticker" ? () => routerNavigate(`${productPath(routeProduct.slug)}?mode=builder`) : routeProduct.slug === "moneyflow-budget-planner" ? () => routerNavigate(`${productPath(routeProduct.slug)}?checkout=1`) : undefined} onAlreadyPurchased={routeProduct.slug === "smart-parking-sticker" ? () => routerNavigate(PARKING_ACTIVATION_ROUTE) : undefined} />
         )}
 
