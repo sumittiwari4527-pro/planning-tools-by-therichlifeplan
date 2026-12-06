@@ -14,6 +14,7 @@ const typeLabels: Record<Product["type"], string> = {
   template: "Template",
   printable: "Printable",
   tool: "Digital Tool",
+  book: "Amazon Book",
 };
 
 const parkingDetails = {
