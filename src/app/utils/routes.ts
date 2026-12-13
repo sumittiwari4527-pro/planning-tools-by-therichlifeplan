@@ -6,6 +6,7 @@ export const TOOL_ROUTES = {
   bmi: "/tools/bmi-calculator",
   unit: "/tools/unit-converter",
   ats: "/tools/ats-resume-checker",
+  shorts: "/tools/youtube-shorts-checker",
 } as const;
 
 export type ToolId = keyof typeof TOOL_ROUTES;

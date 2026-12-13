@@ -13,6 +13,12 @@
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
+  <url>
+    <loc>https://richlifetools.com/tools/youtube-shorts-checker</loc>
+    <lastmod>2026-12-13</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
   <url><loc>https://richlifetools.com/products</loc></url>
   <url><loc>https://richlifetools.com/products/digital-product-playbook</loc></url>
   <url><loc>https://richlifetools.com/products/smart-parking-sticker</loc></url>
