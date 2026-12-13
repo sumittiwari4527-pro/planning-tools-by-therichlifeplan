@@ -168,6 +168,7 @@ export default function App() {
       title: "YouTube Shorts Checker: Why Are My Shorts Not Getting Views?",
       description: "Free YouTube Shorts checker. Find out why your Shorts get stuck under 1,000 views: see your median views, which Shorts your audience rewards, and what to stop making. No sign-up.",
       url: "/tools/youtube-shorts-checker",
+      image: "https://richlifetools.com/images/shorts-checker/shorts-stuck-og.jpg",
       jsonLd: shortsCheckerJsonLd,
     },
     tools: {

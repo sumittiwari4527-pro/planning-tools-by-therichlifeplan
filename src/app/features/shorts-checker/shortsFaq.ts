@@ -49,6 +49,18 @@ export const shortsCheckerJsonLd = {
       ],
     },
     {
+      "@type": "VideoObject",
+      name: "Why Your Shorts Get Stuck Under 1K Views (I Analysed All 85 of Mine)",
+      description:
+        "I analysed all 85 of my YouTube Shorts to find why most get stuck under 1,000 views, and tested posting time, length, hashtags and posting daily on real data.",
+      thumbnailUrl: ["https://i.ytimg.com/vi/i6mmE3hJtlA/maxresdefault.jpg", "https://richlifetools.com/images/shorts-checker/shorts-stuck-og.jpg"],
+      uploadDate: "2026-12-13",
+      duration: "PT5M13S",
+      contentUrl: "https://www.youtube.com/watch?v=i6mmE3hJtlA",
+      embedUrl: "https://www.youtube-nocookie.com/embed/i6mmE3hJtlA",
+      publisher: { "@type": "Organization", name: "TheRichLifePlan", url: "https://www.youtube.com/@therichlifeplan" },
+    },
+    {
       "@type": "HowTo",
       name: "How to check why your YouTube Shorts are stuck",
       totalTime: "PT10M",

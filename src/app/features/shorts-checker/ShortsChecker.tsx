@@ -7,6 +7,7 @@ import { Bar, BarChart, Cell, LabelList, ResponsiveContainer, XAxis, YAxis } fro
 import { analyze, parsePasted, toCsv, type Label, type ShortRow } from "./shortsLogic";
 import { EXAMPLE_SHORTS } from "./exampleData";
 import { SHORTS_FAQ } from "./shortsFaq";
+import { MedianBars, SameDayShorts, StuckFunnel, VIDEO_URL, VideoEmbed, WaffleGrid } from "./ShortsGraphics";
 
 const HEADING = { fontFamily: "'Bricolage Grotesque', sans-serif" };
 const CHANNEL_URL = "https://www.youtube.com/@therichlifeplan";
@@ -71,7 +72,8 @@ export function ShortsChecker({ onBack }: { onBack: () => void }) {
         </button>
 
         {/* HERO */}
-        <header className="max-w-3xl mb-10">
+        <header className="grid lg:grid-cols-[1.05fr_0.95fr] gap-8 items-center mb-10">
+          <div>
           <div className="inline-flex items-center gap-2 rounded-full bg-rose-50 border border-rose-100 px-3 py-1.5 text-xs font-semibold text-rose-700 mb-4">
             <Sparkles size={14} /> FREE CREATOR TOOL · NO SIGN-UP
           </div>
@@ -85,8 +87,15 @@ export function ShortsChecker({ onBack }: { onBack: () => void }) {
           <div className="mt-4 flex flex-wrap gap-4 text-xs text-[#6b7a99]">
             <span className="inline-flex items-center gap-1.5"><ShieldCheck size={14} /> Your data stays in your browser</span>
             <span className="inline-flex items-center gap-1.5"><CheckCircle2 size={14} /> Free · No account · No channel login</span>
-            <a href={CHANNEL_URL} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 hover:text-[#0f1523]"><Youtube size={14} /> Made by TheRichLifePlan</a>
+            <a href={VIDEO_URL} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 hover:text-[#0f1523]"><Youtube size={14} /> Watch the video</a>
           </div>
+          </div>
+          <figure className="relative">
+            <img src="/images/shorts-checker/shorts-stuck-9-vs-3868.webp" width={1280} height={720} fetchPriority="high"
+              alt="Same channel, same day: one YouTube Short got 9 views, the other 3,868 views. Why?"
+              className="w-full rounded-3xl border border-[#e4e8f0] shadow-md" />
+            <figcaption className="sr-only">Two Shorts from the same channel on the same day: 9 views vs 3,868 views.</figcaption>
+          </figure>
         </header>
 
         {/* PAIN POINTS + VALUE */}
@@ -282,6 +291,16 @@ export function ShortsChecker({ onBack }: { onBack: () => void }) {
           </section>
         </div>
 
+        {/* VIDEO */}
+        <section aria-labelledby="watch" className="mb-16">
+          <h2 id="watch" className="text-2xl sm:text-3xl font-bold text-[#0f1523] mb-2" style={HEADING}>Watch the full breakdown</h2>
+          <p className="text-[#6b7a99] mb-5 max-w-3xl">How I analysed all 85 of my Shorts, the one thing that explained almost everything, and every popular tip tested on real data.</p>
+          <div className="grid lg:grid-cols-[1.6fr_1fr] gap-6 items-start">
+            <VideoEmbed title="Why Your Shorts Get Stuck Under 1K Views (I Analysed All 85 of Mine)" />
+            <SameDayShorts />
+          </div>
+        </section>
+
         {/* EXPLAINER (SEO content) */}
         <article className="max-w-3xl mx-auto mb-16 text-[#334155] leading-relaxed">
           <h2 className="text-2xl sm:text-3xl font-bold text-[#0f1523] mb-4" style={HEADING}>Why do YouTube Shorts get stuck at low views?</h2>
@@ -289,6 +308,7 @@ export function ShortsChecker({ onBack }: { onBack: () => void }) {
             In simple terms, YouTube shows a new Short to a small group of viewers first. If they swipe away, it mostly stops there. If they keep
             watching, it gets shown to more people, then more. YouTube Studio even shows this for each Short as <b>viewed vs. swiped away</b>.
           </p>
+          <StuckFunnel />
           <p className="mb-8">
             So the question that matters isn't the perfect posting time or length. It's whether a stranger gets something in the first
             seconds. A Short that asks people to care before it gives them anything (a sale, an update about you, "please support my channel")
@@ -308,6 +328,10 @@ export function ShortsChecker({ onBack }: { onBack: () => void }) {
                 <div className="text-xs text-[#6b7a99]">{small}</div>
               </div>
             ))}
+          </div>
+          <div className="grid sm:grid-cols-2 gap-4 mb-5">
+            <MedianBars />
+            <WaffleGrid />
           </div>
           <p className="mb-8">
             Useful Shorts brought in 93% of all my Shorts views. Posting every day didn't help: nine daily challenge updates had a median of 20 views,
@@ -333,10 +357,16 @@ export function ShortsChecker({ onBack }: { onBack: () => void }) {
         <section className="max-w-3xl mx-auto rounded-3xl bg-[#0f1523] text-white p-7 sm:p-9 text-center">
           <h2 className="text-2xl font-bold mb-2" style={HEADING}>Want the full breakdown?</h2>
           <p className="text-white/70 text-sm mb-5">Watch how I analysed all my Shorts, and what I'm changing because of it.</p>
-          <a href={CHANNEL_URL} target="_blank" rel="noopener noreferrer"
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#e11d48] text-white text-sm font-medium hover:bg-[#be123c]">
-            <Youtube size={16} /> Watch on YouTube
-          </a>
+          <div className="flex flex-wrap justify-center gap-3">
+            <a href={VIDEO_URL} target="_blank" rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#e11d48] text-white text-sm font-medium hover:bg-[#be123c]">
+              <Youtube size={16} /> Watch the video
+            </a>
+            <a href={CHANNEL_URL} target="_blank" rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-white/20 text-white text-sm font-medium hover:bg-white/10">
+              Subscribe to TheRichLifePlan
+            </a>
+          </div>
         </section>
       </div>
     </div>
