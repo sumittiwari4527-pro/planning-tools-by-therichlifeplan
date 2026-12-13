@@ -27,6 +27,8 @@ import { PrivacyPolicyPage } from "./features/legal/PrivacyPolicyPage";
 import { TermsOfServicePage } from "./features/legal/TermsOfServicePage";
 import { RefundPolicyPage } from "./features/legal/RefundPolicyPage";
 import { ATSResumeChecker } from "./features/ats-resume-checker/ATSResumeChecker";
+import { ShortsChecker } from "./features/shorts-checker/ShortsChecker";
+import { shortsCheckerJsonLd } from "./features/shorts-checker/shortsFaq";
 import { DigitalProductPlaybookPage } from "./features/products/DigitalProductPlaybookPage";
 import { KidsActivityBookPage } from "./features/products/KidsActivityBookPage";
 
@@ -34,7 +36,7 @@ import { KidsActivityBookPage } from "./features/products/KidsActivityBookPage";
 import { articles } from "./data/articles";
 
 // ─── Types ──────────────────────────────────────────────────────
-type Page = "home" | "tools" | "blog" | "article" | "products" | "product" | "parking" | "parking-activation" | "parking-success" | "ats" | "contact" | "privacy" | "terms" | "refund";
+type Page = "home" | "tools" | "blog" | "article" | "products" | "product" | "parking" | "parking-activation" | "parking-success" | "ats" | "shorts" | "contact" | "privacy" | "terms" | "refund";
 
 // ─── Tool Definitions ───────────────────────────────────────────
 const tools = [
@@ -43,11 +45,13 @@ const tools = [
   { id: "bmi", icon: TrendingUp, name: "BMI Calculator", desc: "Body mass index with health context", color: "#10b981", bg: "#d1fae5" },
   { id: "unit", icon: Hash, name: "Unit Converter", desc: "Convert between length, weight, and temperature", color: "#f59e0b", bg: "#fef3c7" },
   { id: "ats", icon: FileSearch, name: "ATS Resume Checker", desc: "Check resume compatibility and find improvement areas", color: "#4f46e5", bg: "#eef0fd" },
+  { id: "shorts", icon: Youtube, name: "YouTube Shorts Checker", desc: "Find out why your Shorts get stuck at low views", color: "#e11d48", bg: "#ffe4e6" },
 ] satisfies Array<{ id: ToolId; icon: typeof Flame; name: string; desc: string; color: string; bg: string }>;
 
 const pageFromPath = (path: string): Page => {
   if (path === "/") return "home";
   if (path === "/tools/ats-resume-checker") return "ats";
+  if (path === "/tools/youtube-shorts-checker") return "shorts";
   if (path === "/blog") return "blog";
   if (path === "/contact") return "contact";
   if (path === "/privacy") return "privacy";
@@ -159,6 +163,12 @@ export default function App() {
           }
         ]
       }
+    },
+    shorts: {
+      title: "YouTube Shorts Checker: Why Are My Shorts Not Getting Views?",
+      description: "Free YouTube Shorts checker. Find out why your Shorts get stuck under 1,000 views: see your median views, which Shorts your audience rewards, and what to stop making. No sign-up.",
+      url: "/tools/youtube-shorts-checker",
+      jsonLd: shortsCheckerJsonLd,
     },
     tools: {
       title: "Tools",
@@ -499,6 +509,9 @@ export default function App() {
 
         {/* ATS RESUME CHECKER */}
         {page === "ats" && <ATSResumeChecker onBack={() => { setSelectedTool("fire"); routerNavigate("/tools"); }} />}
+
+        {/* YOUTUBE SHORTS CHECKER */}
+        {page === "shorts" && <ShortsChecker onBack={() => { setSelectedTool("fire"); routerNavigate("/tools"); }} />}
 
         {/* TOOLS PAGE */}
         {page === "tools" && (
