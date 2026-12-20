@@ -52,12 +52,14 @@ export const finishGoogleLogin = async (c: Context<Env>, db: Db) => {
     email_verified?: boolean;
     name?: string;
   };
-  if (!claims.sub || !claims.email || claims.email_verified === false) {
+  if (!claims.sub || !claims.email || claims.email_verified !== true) {
     throw new Error("Your Google account needs a verified email address.");
   }
 
-  const user = await db.upsertGoogleUser(claims.sub, claims.email, claims.name ?? null);
+  const user = await db.upsertGoogleUser(claims.sub, claims.email.toLowerCase(), claims.name ?? null);
   await startSession(c, db, user);
+  // Stickers bought with this email are added automatically (Google has verified the address).
+  await db.linkTagsByEmail(user.id, user.email);
   return safeNext(saved.next);
 };
 

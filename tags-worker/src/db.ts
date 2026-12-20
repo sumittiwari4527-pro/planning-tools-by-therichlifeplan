@@ -23,6 +23,8 @@ export type Tag = {
   emergency_enabled: number;
   emergency_name: string;
   emergency_phone: string;
+  email_claim_hash: string | null;
+  order_email_sent_at: number | null;
   created_at: number;
   updated_at: number;
 };
@@ -109,7 +111,7 @@ export const createDb = (db: D1Database) => ({
     phone: string;
     email: string;
     vehicle_no: string;
-  }): Promise<Tag> {
+  }): Promise<{ tag: Tag; created: boolean }> {
     for (let attempt = 0; attempt < 5; attempt++) {
       const id = randomId();
       const ts = now();
@@ -133,10 +135,10 @@ export const createDb = (db: D1Database) => ({
           ts
         )
         .run();
-      if (result.meta.changes === 1) return (await this.getTag(id))!;
+      if (result.meta.changes === 1) return { tag: (await this.getTag(id))!, created: true };
       // Either the order already has a tag, or the random ID collided. Check which.
       const existing = await this.getTagByOrder(input.orderId);
-      if (existing) return existing;
+      if (existing) return { tag: existing, created: false };
     }
     throw new Error("Could not allocate a tag ID.");
   },
@@ -148,16 +150,58 @@ export const createDb = (db: D1Database) => ({
       .run();
   },
 
-  /** Atomically gives an unclaimed tag to the user if the claim token hash matches. */
-  async claimTag(tagId: string, claimHash: string, ownerId: string) {
+  /** Atomically gives an unclaimed tag to the user if either claim token (order page or email) matches. */
+  async claimTag(tagId: string, tokenHash: string, ownerId: string) {
     const result = await db
       .prepare(
-        `UPDATE tags SET owner_id = ?, claim_hash = NULL, updated_at = ?
-         WHERE id = ? AND owner_id IS NULL AND claim_hash = ?`
+        `UPDATE tags SET owner_id = ?, claim_hash = NULL, email_claim_hash = NULL, updated_at = ?
+         WHERE id = ? AND owner_id IS NULL AND (claim_hash = ? OR email_claim_hash = ?)`
       )
-      .bind(ownerId, now(), tagId, claimHash)
+      .bind(ownerId, now(), tagId, tokenHash, tokenHash)
       .run();
     return result.meta.changes === 1;
+  },
+
+  /** Remembers the emails seen on the order so the buyer's account can find the sticker later. */
+  async addTagEmails(tagId: string, emails: string[]) {
+    if (!emails.length) return;
+    await db.batch(
+      emails.map((email) =>
+        db.prepare("INSERT OR IGNORE INTO tag_emails (tag_id, email) VALUES (?, ?)").bind(tagId, email.toLowerCase())
+      )
+    );
+  },
+
+  /** Adds every unclaimed sticker bought with this (Google-verified) email to the user's account. */
+  async linkTagsByEmail(ownerId: string, email: string) {
+    const result = await db
+      .prepare(
+        `UPDATE tags SET owner_id = ?, claim_hash = NULL, email_claim_hash = NULL, updated_at = ?
+         WHERE owner_id IS NULL AND id IN (SELECT tag_id FROM tag_emails WHERE email = ?)`
+      )
+      .bind(ownerId, now(), email.toLowerCase())
+      .run();
+    return result.meta.changes;
+  },
+
+  /**
+   * Reserves the one-time order email (so a page refresh can't send it twice) and stores the
+   * claim token that goes in it. Returns false if the email was already sent.
+   */
+  async reserveOrderEmail(tagId: string, emailClaimHash: string | null) {
+    const result = await db
+      .prepare(
+        `UPDATE tags SET order_email_sent_at = ?, email_claim_hash = COALESCE(?, email_claim_hash)
+         WHERE id = ? AND order_email_sent_at IS NULL`
+      )
+      .bind(now(), emailClaimHash, tagId)
+      .run();
+    return result.meta.changes === 1;
+  },
+
+  /** Lets a failed send be retried on the next order-page load. */
+  async releaseOrderEmail(tagId: string) {
+    await db.prepare("UPDATE tags SET order_email_sent_at = NULL WHERE id = ?").bind(tagId).run();
   },
 
   async updateTagContact(tagId: string, ownerId: string, c: TagContactUpdate) {

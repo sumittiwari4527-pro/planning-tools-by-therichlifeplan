@@ -16,12 +16,16 @@ export type VerifiedParkingOrder = {
   phone: string;
   email: string;
   vehicle: string;
+  /** Best address to send the order email to. */
+  contactEmail: string;
+  /** Every email on the order (lowercase), used to link the sticker to the buyer's account. */
+  emails: string[];
 };
 
-type Creds = { keyId: string; keySecret: string };
+type Creds = { keyId: string; keySecret: string; apiBase?: string };
 
-const fetchRazorpay = async (path: string, { keyId, keySecret }: Creds) => {
-  const res = await fetch(`https://api.razorpay.com/v1/${path}`, {
+const fetchRazorpay = async (path: string, { keyId, keySecret, apiBase }: Creds) => {
+  const res = await fetch(`${apiBase || "https://api.razorpay.com/v1"}/${path}`, {
     headers: { Authorization: `Basic ${btoa(`${keyId}:${keySecret}`)}`, Accept: "application/json" },
   });
   if (!res.ok) throw new Error(`Razorpay request failed (${res.status}).`);
@@ -65,8 +69,16 @@ export const verifyParkingPayment = async (
 
   if (!valid) throw new Error("This payment has not been captured for a Smart Parking Sticker order.");
 
+  // Razorpay uses void@razorpay.com when the customer gave no email at checkout.
+  const candidates = [notes.email, notes.shippingEmail, payment.email]
+    .map((e) => cleanEmail(e).toLowerCase())
+    .filter((e) => e && e !== "void@razorpay.com");
+  const emails = [...new Set(candidates)];
+
   return {
     orderId,
+    contactEmail: emails[0] ?? "",
+    emails,
     paymentId,
     delivery,
     theme: ["dark", "light", "physical"].includes(notes.theme) ? notes.theme : "dark",

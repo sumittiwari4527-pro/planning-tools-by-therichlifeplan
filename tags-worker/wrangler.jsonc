@@ -10,7 +10,9 @@
   // "routes": [{ "pattern": "tag.richlifetools.com", "custom_domain": true }],
 
   "vars": {
-    "SITE_ORIGIN": "https://www.richlifetools.com"
+    "SITE_ORIGIN": "https://www.richlifetools.com",
+    "EMAIL_FROM": "RichLifeTools <stickers@richlifetools.com>",
+    "EMAIL_REPLY_TO": "richlifetools.support@gmail.com"
   },
 
   "d1_databases": [
@@ -23,5 +25,5 @@
     }
   ]
   // Secrets (set with `npx wrangler secret put NAME`, never commit them):
-  // GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET
+  // GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RESEND_API_KEY
 }

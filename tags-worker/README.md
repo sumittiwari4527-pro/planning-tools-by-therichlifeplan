@@ -12,7 +12,11 @@ ID-based QR stickers with a Google sign-in dashboard. Runs on Cloudflare Workers
 1. Customer pays on richlifetools.com (Razorpay, unchanged).
 2. The order success page sends the Razorpay proof to `POST /api/orders/register`.
 3. The worker re-verifies the payment with Razorpay, creates the tag from the order details, and returns the short link plus a one-time **claim link**.
-4. The sticker is built with the short link. The customer taps **Manage your sticker**, signs in with Google, and the sticker is added to their account.
+4. The sticker is built with the short link. Customers check out as guests; no sign-in is needed to buy.
+5. The sticker reaches the buyer's account in any of three ways:
+   - **Automatically:** they sign in with Google using any email from the order (email on sticker, shipping email, or the email typed at Razorpay checkout).
+   - **Order email:** a "Manage your sticker" link is emailed once per order. It works even if their Google account uses a different email.
+   - **Order page:** the same button on the success page.
 
 If `VITE_TAGS_BASE_URL` isn't set on Vercel, or the worker can't be reached, the site falls back to the old encrypted sticker, so a paying customer always gets a working sticker.
 
@@ -53,16 +57,24 @@ In [Google Cloud Console](https://console.cloud.google.com/apis/credentials):
    - `https://tag.richlifetools.com/auth/google/callback`
    - `http://localhost:8787/auth/google/callback` (for local testing)
 
-### 4. Secrets
+### 4. Order emails (Resend, free plan)
+1. Sign up at [resend.com](https://resend.com) and add the domain `richlifetools.com`. Add the DNS records it shows (in Cloudflare after step 6).
+2. Create an API key. You'll save it as `RESEND_API_KEY` in the next step.
+3. The sender and reply-to addresses are set in `wrangler.jsonc` (`EMAIL_FROM`, `EMAIL_REPLY_TO`).
+
+Without `RESEND_API_KEY`, everything still works; the emails are just skipped and logged.
+
+### 5. Secrets
 Use the same Razorpay keys as on Vercel.
 ```bash
 npx wrangler secret put GOOGLE_CLIENT_ID
 npx wrangler secret put GOOGLE_CLIENT_SECRET
 npx wrangler secret put RAZORPAY_KEY_ID
 npx wrangler secret put RAZORPAY_KEY_SECRET
+npx wrangler secret put RESEND_API_KEY
 ```
 
-### 5. Domain
+### 6. Domain
 A Worker can use `tag.richlifetools.com` only if **richlifetools.com's DNS is on Cloudflare** (the free plan is fine).
 If your DNS is currently at Vercel or your registrar:
 1. Add the site in the Cloudflare dashboard. It copies your existing DNS records.
@@ -73,12 +85,12 @@ Then uncomment the `routes` line in `wrangler.jsonc`.
 
 > Don't sell stickers with a `*.workers.dev` link. Printed QRs must use your own domain so you can move hosts later.
 
-### 6. Deploy
+### 7. Deploy
 ```bash
 npm run deploy
 ```
 
-### 7. Switch the website over
+### 8. Switch the website over
 In Vercel → Project → Settings → Environment Variables, add:
 ```
 VITE_TAGS_BASE_URL=https://tag.richlifetools.com
@@ -102,7 +114,12 @@ npx wrangler d1 execute richlifetools-tags --remote --command \
 ```
 Get the print file at `https://www.richlifetools.com/parking/sticker?tag=<id>&theme=physical`.
 
-**Customer lost their claim link.** Look up their tag by Razorpay order ID. Once it's claimed, the same Google account always gets back in at `/dashboard`.
+**Customer can't find their sticker in the dashboard.** Ask them to sign in with the email they used at checkout. If they want a different Google account, look up the order and resend the email link, or add their email:
+```bash
+npx wrangler d1 execute richlifetools-tags --remote --command \
+  "INSERT INTO tag_emails (tag_id, email) SELECT id, 'their@gmail.com' FROM tags WHERE order_id = 'order_XXXX'"
+```
+They then sign in with that Google account and the sticker appears.
 
 ## Not in Phase 1 (planned next)
 - Quick one-tap messages and owner alerts (Telegram or email) with live "coming in 5 min" replies

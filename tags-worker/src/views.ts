@@ -179,7 +179,7 @@ export const dashboardPage = (user: User, tags: Tag[], siteOrigin: string, flash
                 <span class="pill ${t.status === "active" ? "pill-on" : "pill-off"}">${t.status === "active" ? "Active" : "Turned off"}</span>
               </a>`
             )
-          : html`<div class="row"><div class="note">No stickers in your account yet. After you buy one, use the <b>Manage your sticker</b> button on the order page to add it here.</div></div>`}
+          : html`<div class="row"><div class="note">No stickers in your account yet. Stickers appear here automatically when you sign in with the same email you used at checkout. Used a different email? Open the <b>Manage your sticker</b> link from your order email or order page.</div></div>`}
       </div>
       <p class="foot"><a href="${siteOrigin}/products/smart-parking-sticker">Buy another sticker</a></p>
     </main>`

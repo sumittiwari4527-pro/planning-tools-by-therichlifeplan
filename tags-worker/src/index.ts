@@ -16,6 +16,7 @@ import {
 } from "./auth";
 import { createDb, SCAN_ACTIONS, type Db, type ScanAction, type TagContactUpdate } from "./db";
 import type { Env } from "./env";
+import { sendOrderEmail } from "./email";
 import { verifyParkingPayment } from "./razorpay";
 import { cleanEmail, cleanPhone, cleanText, randomToken, sha256Hex, TAG_ID_PATTERN, TAG_ID_REGEX } from "./util";
 import { dashboardPage, editPage, loginPage, messagePage, scanPage } from "./views";
@@ -90,13 +91,18 @@ app.post("/api/orders/register", async (c) => {
         paymentId: String(body.razorpay_payment_id ?? ""),
         signature: String(body.razorpay_signature ?? ""),
       },
-      { keyId: c.env.RAZORPAY_KEY_ID, keySecret: c.env.RAZORPAY_KEY_SECRET }
+      {
+        keyId: c.env.RAZORPAY_KEY_ID,
+        keySecret: c.env.RAZORPAY_KEY_SECRET,
+        // Local testing only: point at a fake Razorpay. Ignored unless the request is to localhost.
+        apiBase: devLoginAllowed(c) ? c.env.RAZORPAY_API_BASE : undefined,
+      }
     );
 
     const claimToken = randomToken();
     const claimHash = await sha256Hex(claimToken);
     const d = db(c);
-    const tag = await d.createTagForOrder({
+    const { tag } = await d.createTagForOrder({
       orderId: order.orderId,
       delivery: order.delivery,
       theme: order.theme,
@@ -107,11 +113,35 @@ app.post("/api/orders/register", async (c) => {
       vehicle_no: order.vehicle,
     });
 
+    await d.addTagEmails(tag.id, order.emails);
+
     // Calling again for the same order (e.g. page refresh) issues a fresh claim link until it's claimed.
     let claimUrl: string | null = null;
     if (!tag.owner_id) {
       if (tag.claim_hash !== claimHash) await d.setClaimHash(tag.id, claimHash);
       claimUrl = `${origin(c)}/claim/${tag.id}?t=${encodeURIComponent(claimToken)}`;
+    }
+
+    // One-time order email with its own long-lived claim link (sent in the background).
+    if (order.contactEmail && !tag.order_email_sent_at) {
+      const emailToken = tag.owner_id ? null : randomToken();
+      if (await d.reserveOrderEmail(tag.id, emailToken ? await sha256Hex(emailToken) : null)) {
+        const dashboardUrl = `${origin(c)}/dashboard/${tag.id}`;
+        c.executionCtx.waitUntil(
+          sendOrderEmail(c.env, {
+            to: order.contactEmail,
+            vehicle: tag.vehicle_no,
+            orderId: order.orderId,
+            delivery: tag.delivery ?? "digital",
+            scanUrl: `${origin(c)}/${tag.id}`,
+            claimUrl: emailToken ? `${origin(c)}/claim/${tag.id}?t=${encodeURIComponent(emailToken)}` : null,
+            dashboardUrl,
+            downloadUrl: `${c.env.SITE_ORIGIN}/parking/sticker?tag=${tag.id}&theme=${tag.theme || "dark"}`,
+          })
+            .then((sent) => (sent ? undefined : d.releaseOrderEmail(tag.id)))
+            .catch(() => d.releaseOrderEmail(tag.id))
+        );
+      }
     }
 
     return c.json({
@@ -160,8 +190,9 @@ app.post("/logout", async (c) => {
 app.post("/dev/login", async (c) => {
   if (!devLoginAllowed(c)) return c.notFound();
   const form = await c.req.parseBody();
-  const user = await db(c).upsertGoogleUser("dev-user", "dev@localhost", "Local Tester");
+  const user = await db(c).upsertGoogleUser("dev-user", "dev@example.com", "Local Tester");
   await startSession(c, db(c), user);
+  await db(c).linkTagsByEmail(user.id, user.email);
   return c.redirect(safeNext(String(form.next ?? "")));
 });
 
@@ -210,8 +241,11 @@ const requireUser = async (c: Ctx) => {
 app.get("/dashboard", async (c) => {
   const user = await requireUser(c);
   if (!user) return c.redirect("/login?next=/dashboard");
+  // Picks up stickers bought with this email after the user signed in.
+  const linked = await db(c).linkTagsByEmail(user.id, user.email);
   const tags = await db(c).listOwnerTags(user.id);
-  return c.html(dashboardPage(user, tags, c.env.SITE_ORIGIN));
+  const flash = linked ? `${linked} new sticker${linked > 1 ? "s" : ""} added to your account from your orders.` : undefined;
+  return c.html(dashboardPage(user, tags, c.env.SITE_ORIGIN, flash));
 });
 
 const ownedTag = async (c: Ctx) => {
