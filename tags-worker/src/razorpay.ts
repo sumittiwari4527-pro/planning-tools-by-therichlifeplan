@@ -1,24 +1,18 @@
-import { cleanEmail, cleanPhone, cleanText, hmacSha256Hex, timingSafeEqualStr } from "./util";
+import { cleanEmail, cleanPhone, hmacSha256Hex, timingSafeEqualStr } from "./util";
 
-// Paise amounts accepted per delivery type.
-// 19900 is kept so orders placed when the digital sticker cost ₹199 still verify.
-const ALLOWED_AMOUNTS: Record<"digital" | "physical", number[]> = {
-  digital: [9900, 19900],
-  physical: [39900],
-};
+/** Price per sticker in paise. Must match api/razorpay/tag-create-order.ts on the website. */
+export const UNIT_PRICE = { digital: 9900, physical: 39900 } as const;
+export const MAX_QUANTITY = 50;
 
-export type VerifiedParkingOrder = {
+export type VerifiedTagOrder = {
   orderId: string;
   paymentId: string;
   delivery: "digital" | "physical";
   theme: string;
-  name: string;
-  phone: string;
-  email: string;
-  vehicle: string;
-  /** Best address to send the order email to. */
-  contactEmail: string;
-  /** Every email on the order (lowercase), used to link the sticker to the buyer's account. */
+  quantity: number;
+  amount: number;
+  buyerPhone: string;
+  /** Every email on the order (lowercase). Signing in with one of these can activate its stickers. */
   emails: string[];
 };
 
@@ -36,10 +30,10 @@ const fetchRazorpay = async (path: string, { keyId, keySecret, apiBase }: Creds)
  * Verifies the checkout signature, then re-reads the order and payment from Razorpay
  * so nothing from the browser is trusted except the three IDs.
  */
-export const verifyParkingPayment = async (
+export const verifyTagOrderPayment = async (
   proof: { orderId: string; paymentId: string; signature: string },
   creds: Creds
-): Promise<VerifiedParkingOrder> => {
+): Promise<VerifiedTagOrder> => {
   const { orderId, paymentId, signature } = proof;
   if (!/^order_[A-Za-z0-9]+$/.test(orderId) || !/^pay_[A-Za-z0-9]+$/.test(paymentId) || !/^[a-f0-9]{64}$/i.test(signature)) {
     throw new Error("Invalid payment details.");
@@ -55,12 +49,16 @@ export const verifyParkingPayment = async (
 
   const notes = order.notes || {};
   const delivery: "digital" | "physical" = notes.deliveryType === "physical" ? "physical" : "digital";
+  const quantity = Number(notes.quantity);
 
   const valid =
-    notes.product === "smart-parking-sticker" &&
+    notes.product === "smart-tag-order" &&
+    Number.isInteger(quantity) &&
+    quantity >= 1 &&
+    quantity <= MAX_QUANTITY &&
     order.id === orderId &&
     order.currency === "INR" &&
-    ALLOWED_AMOUNTS[delivery].includes(order.amount) &&
+    order.amount === UNIT_PRICE[delivery] * quantity &&
     payment.id === paymentId &&
     payment.order_id === orderId &&
     payment.status === "captured" &&
@@ -70,21 +68,22 @@ export const verifyParkingPayment = async (
   if (!valid) throw new Error("This payment has not been captured for a Smart Parking Sticker order.");
 
   // Razorpay uses void@razorpay.com when the customer gave no email at checkout.
-  const candidates = [notes.email, notes.shippingEmail, payment.email]
-    .map((e) => cleanEmail(e).toLowerCase())
-    .filter((e) => e && e !== "void@razorpay.com");
-  const emails = [...new Set(candidates)];
+  const emails = [
+    ...new Set(
+      [notes.email, notes.shippingEmail, payment.email]
+        .map((e) => cleanEmail(e).toLowerCase())
+        .filter((e) => e && e !== "void@razorpay.com")
+    ),
+  ];
 
   return {
     orderId,
-    contactEmail: emails[0] ?? "",
-    emails,
     paymentId,
     delivery,
     theme: ["dark", "light", "physical"].includes(notes.theme) ? notes.theme : "dark",
-    name: cleanText(notes.name, 80),
-    phone: cleanPhone(notes.phone),
-    email: cleanEmail(notes.email),
-    vehicle: cleanText(notes.vehicle, 40).toUpperCase(),
+    quantity,
+    amount: order.amount,
+    buyerPhone: cleanPhone(notes.phone),
+    emails,
   };
 };

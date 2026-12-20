@@ -1,5 +1,5 @@
 import { html, raw } from "hono/html";
-import type { Tag, User } from "./db";
+import type { Tag, TagDetails, User } from "./db";
 import { whatsappDigits } from "./util";
 
 const STYLE = raw(`<style>
@@ -54,7 +54,7 @@ const ICON = {
 
 // ---------------------------------------------------------------- scan page
 
-export const scanPage = (tag: Tag, siteOrigin: string) => {
+export const scanPage = (tag: Tag | (TagDetails & { id: string }), siteOrigin: string, opts: { demo?: boolean } = {}) => {
   const waNumber = whatsappDigits(tag.whatsapp_phone || tag.phone);
   const waText = encodeURIComponent(
     `Hi, I scanned the Smart Parking Sticker on your vehicle ${tag.vehicle_no}. `
@@ -72,7 +72,7 @@ export const scanPage = (tag: Tag, siteOrigin: string) => {
         <div class="hero">
           ${brand}
           <h1>Please contact the owner</h1>
-          <p>This vehicle has a Smart Parking Sticker.</p>
+          <p>${opts.demo ? "This is a sample. Real stickers show the owner's own details." : "This vehicle has a Smart Parking Sticker."}</p>
         </div>
         <div class="body">
           <div class="box">
@@ -106,7 +106,7 @@ export const scanPage = (tag: Tag, siteOrigin: string) => {
       </div>
       <p class="foot">Want one for your vehicle? <a href="${siteOrigin}/products/smart-parking-sticker">Get your Smart Parking Sticker</a></p>
     </main>
-    <script>
+    ${opts.demo ? "" : html`<script>
       document.querySelectorAll("[data-action]").forEach(function (el) {
         el.addEventListener("click", function () {
           try {
@@ -114,9 +114,23 @@ export const scanPage = (tag: Tag, siteOrigin: string) => {
           } catch (e) {}
         });
       });
-    </script>`
+    </script>`}`
   );
 };
+
+export const notActivatedPage = (tagId: string) =>
+  layout(
+    "Sticker not set up yet",
+    html`<main class="wrap">
+      <div class="card">
+        <div class="hero">${brand}<h1>This sticker isn't set up yet</h1><p>The owner hasn't added their contact details.</p></div>
+        <div class="body">
+          <p class="note" style="font-size:15px;margin:0">Is this your sticker? Set it up in under a minute: sign in with Google and add your vehicle number and phone.</p>
+          <a class="btn btn-green" href="/activate/${tagId}">Activate this sticker</a>
+        </div>
+      </div>
+    </main>`
+  );
 
 // ---------------------------------------------------------------- simple message pages
 
@@ -146,7 +160,7 @@ export const loginPage = (next: string, devLogin: boolean) =>
             Continue with Google
           </a>
           ${devLogin
-            ? html`<form method="post" action="/dev/login"><input type="hidden" name="next" value="${next}" /><button class="btn btn-line btn-sm" type="submit">Local test sign-in</button></form>`
+            ? html`<form method="post" action="/dev/login" style="display:flex;gap:8px"><input type="hidden" name="next" value="${next}" /><input type="email" name="email" placeholder="test email" style="padding:8px 10px;border:1px solid #dbe2ec;border-radius:10px" /><button class="btn btn-line btn-sm" type="submit">Local test sign-in</button></form>`
             : ""}
           <p class="note" style="text-align:center">We only use your Google name and email to keep your stickers in your account.</p>
         </div>
@@ -161,12 +175,34 @@ const topBar = (user: User) => html`<div class="top">
   <form method="post" action="/logout"><button class="btn btn-line btn-sm" type="submit" title="${user.email}">Sign out</button></form>
 </div>`;
 
-export const dashboardPage = (user: User, tags: Tag[], siteOrigin: string, flash?: string) =>
+export type PendingTag = { tag: Tag; activateUrl: string };
+
+export const dashboardPage = (user: User, tags: Tag[], pending: PendingTag[], siteOrigin: string, flash?: string) =>
   layout(
     "My stickers",
     html`<main class="wrap wide">
       ${topBar(user)}
       ${flash ? html`<div class="flash ok" style="margin-bottom:14px">${flash}</div>` : ""}
+
+      ${pending.length
+        ? html`<div class="card" style="margin-bottom:16px">
+            <div class="body" style="padding-bottom:6px">
+              <h2>Ready to activate (${pending.length})</h2>
+              <div class="note">Stickers you bought that nobody has set up yet. Activate one for your own vehicle, or share the link with whoever will use it.</div>
+            </div>
+            ${pending.map(
+              ({ tag: t, activateUrl }) => html`<div class="row">
+                <div><div style="font-weight:800">Sticker <code>${t.id}</code></div><div class="note">Not activated</div></div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
+                  <a class="btn btn-green btn-sm" href="/activate/${t.id}">Activate</a>
+                  <a class="btn btn-wa btn-sm" href="https://wa.me/?text=${encodeURIComponent(`Here's your Smart Parking Sticker. Tap to set it up for your vehicle: ${activateUrl}`)}" rel="noopener">Share</a>
+                  <button class="btn btn-line btn-sm" type="button" data-copy="${activateUrl}">Copy link</button>
+                </div>
+              </div>`
+            )}
+          </div>`
+        : ""}
+
       <div class="card">
         <div class="body" style="padding-bottom:6px"><h2>My stickers</h2><div class="note">Signed in as ${user.email}</div></div>
         ${tags.length
@@ -174,19 +210,76 @@ export const dashboardPage = (user: User, tags: Tag[], siteOrigin: string, flash
               (t) => html`<a class="row" href="/dashboard/${t.id}" style="text-decoration:none">
                 <div>
                   <div style="font-weight:800;font-size:17px">${t.vehicle_no || "Untitled sticker"}</div>
-                  <div class="note">ID <code>${t.id}</code> · ${t.delivery === "physical" ? "Printed sticker" : "Digital sticker"}</div>
+                  <div class="note">ID <code>${t.id}</code></div>
                 </div>
                 <span class="pill ${t.status === "active" ? "pill-on" : "pill-off"}">${t.status === "active" ? "Active" : "Turned off"}</span>
               </a>`
             )
-          : html`<div class="row"><div class="note">No stickers in your account yet. Stickers appear here automatically when you sign in with the same email you used at checkout. Used a different email? Open the <b>Manage your sticker</b> link from your order email or order page.</div></div>`}
+          : html`<div class="row"><div class="note">No active stickers yet. To add one, scan your sticker and tap <b>Activate</b>, or use the activation link you were sent.</div></div>`}
       </div>
-      <p class="foot"><a href="${siteOrigin}/products/smart-parking-sticker">Buy another sticker</a></p>
-    </main>`
+      <p class="foot"><a href="${siteOrigin}/products/smart-parking-sticker">Buy more stickers</a></p>
+    </main>
+    <script>
+      document.querySelectorAll("[data-copy]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          navigator.clipboard.writeText(b.dataset.copy).then(function () { b.textContent = "Copied"; });
+        });
+      });
+    </script>`
   );
 
 const checkbox = (name: string, checked: number, label: unknown) =>
   html`<label class="check"><input type="checkbox" name="${name}" value="1" ${checked ? "checked" : ""} /><span>${label}</span></label>`;
+
+const detailsFields = (t: TagDetails) => html`
+  <fieldset>
+    <legend>Shown on the scan page</legend>
+    <label class="field">Vehicle number<input type="text" name="vehicle_no" value="${t.vehicle_no}" maxlength="40" placeholder="DL01AB1234" required /></label>
+    <label class="field">Your name (optional, first name is enough)<input type="text" name="display_name" value="${t.display_name}" maxlength="80" /></label>
+    <label class="field">Phone with country code<input type="tel" name="phone" value="${t.phone}" placeholder="+919876543210" maxlength="20" /></label>
+    ${checkbox("show_call", t.show_call, html`Show a <b>Call owner</b> button`)}
+    <label class="field">Email (optional)<input type="email" name="email" value="${t.email}" maxlength="120" /></label>
+    ${checkbox("show_email", t.show_email, html`Show an <b>Email owner</b> button`)}
+  </fieldset>
+
+  <fieldset>
+    <legend>WhatsApp</legend>
+    ${checkbox("whatsapp_enabled", t.whatsapp_enabled, html`Show a <b>WhatsApp owner</b> button. The message opens pre-filled with your vehicle number.`)}
+    <label class="field">WhatsApp number (leave empty to use your phone above)<input type="tel" name="whatsapp_phone" value="${t.whatsapp_phone}" placeholder="+919876543210" maxlength="20" /></label>
+    <p class="note" style="margin:0">Note: the person messaging you will see this number in their WhatsApp.</p>
+  </fieldset>
+
+  <fieldset>
+    <legend>Emergency contact</legend>
+    ${checkbox("emergency_enabled", t.emergency_enabled, html`Show an <b>Emergency</b> section for accidents, with a call button for this person`)}
+    <label class="field">Contact name (e.g. "Wife", "Brother")<input type="text" name="emergency_name" value="${t.emergency_name}" maxlength="40" /></label>
+    <label class="field">Contact phone with country code<input type="tel" name="emergency_phone" value="${t.emergency_phone}" placeholder="+919812345678" maxlength="20" /></label>
+  </fieldset>`;
+
+export const activatePage = (
+  user: User,
+  tagId: string,
+  values: TagDetails,
+  opts: { token?: string; flash?: { kind: "ok" | "err"; text: string } }
+) =>
+  layout(
+    "Activate your sticker",
+    html`<main class="wrap wide">
+      ${topBar(user)}
+      ${opts.flash ? html`<div class="flash ${opts.flash.kind}" style="margin-bottom:14px">${opts.flash.text}</div>` : ""}
+      <div class="card" style="margin-bottom:16px">
+        <div class="body">
+          <h2>Activate your sticker</h2>
+          <div class="note">Sticker ID <code>${tagId}</code>. Add the details people should see when they scan it. You can change them anytime.</div>
+        </div>
+      </div>
+      <form class="stack" method="post" action="/activate/${tagId}">
+        ${opts.token ? html`<input type="hidden" name="t" value="${opts.token}" />` : ""}
+        ${detailsFields(values)}
+        <button class="btn btn-green" type="submit">Activate sticker</button>
+      </form>
+    </main>`
+  );
 
 export const editPage = (
   user: User,
@@ -231,30 +324,7 @@ export const editPage = (
       </div>
 
       <form class="stack" method="post" action="/dashboard/${tag.id}">
-        <fieldset>
-          <legend>Shown on the scan page</legend>
-          <label class="field">Vehicle number<input type="text" name="vehicle_no" value="${tag.vehicle_no}" maxlength="40" required /></label>
-          <label class="field">Your name (optional, first name is enough)<input type="text" name="display_name" value="${tag.display_name}" maxlength="80" /></label>
-          <label class="field">Phone with country code<input type="tel" name="phone" value="${tag.phone}" placeholder="+919876543210" maxlength="20" /></label>
-          ${checkbox("show_call", tag.show_call, html`Show a <b>Call owner</b> button`)}
-          <label class="field">Email (optional)<input type="email" name="email" value="${tag.email}" maxlength="120" /></label>
-          ${checkbox("show_email", tag.show_email, html`Show an <b>Email owner</b> button`)}
-        </fieldset>
-
-        <fieldset>
-          <legend>WhatsApp</legend>
-          ${checkbox("whatsapp_enabled", tag.whatsapp_enabled, html`Show a <b>WhatsApp owner</b> button. The message opens pre-filled with your vehicle number.`)}
-          <label class="field">WhatsApp number (leave empty to use your phone above)<input type="tel" name="whatsapp_phone" value="${tag.whatsapp_phone}" placeholder="+919876543210" maxlength="20" /></label>
-          <p class="note" style="margin:0">Note: the person messaging you will see this number in their WhatsApp.</p>
-        </fieldset>
-
-        <fieldset>
-          <legend>Emergency contact</legend>
-          ${checkbox("emergency_enabled", tag.emergency_enabled, html`Show an <b>Emergency</b> section for accidents, with a call button for this person`)}
-          <label class="field">Contact name (e.g. "Wife", "Brother")<input type="text" name="emergency_name" value="${tag.emergency_name}" maxlength="40" /></label>
-          <label class="field">Contact phone with country code<input type="tel" name="emergency_phone" value="${tag.emergency_phone}" placeholder="+919812345678" maxlength="20" /></label>
-        </fieldset>
-
+        ${detailsFields(tag)}
         <button class="btn btn-green" type="submit">Save changes</button>
       </form>
 

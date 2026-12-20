@@ -8,6 +8,10 @@ import physicalTemplateUrl from "../parking/assets/parking-template-physical.svg
 import option2CarUrl from "./assets/option2-car-hero.webp?url";
 import moneyFlowPreviewUrl from "./assets/moneyflow-dashboard-preview.svg?url";
 import { trackMetaEvent } from "../../utils/metaPixel";
+import { tagsEnabled } from "../parking/tags";
+
+// With the ID-based tag service switched on, people buy first and add their details when they activate.
+const TAGS = tagsEnabled();
 
 const typeLabels: Record<Product["type"], string> = {
   ebook: "Ebook",
@@ -22,10 +26,10 @@ const parkingDetails = {
   description:
     "A personalized QR parking sticker that gives someone a simple way to contact you without printing your phone number directly on the sticker.",
   highlights: [
-    "Personalized QR code linked to your contact details",
-    "Light and Dark digital designs plus a physical sticker option",
-    "One-tap call and email from the contact page",
-    "Free 24-hour personalized preview before purchase",
+    TAGS ? "Your own QR linked to details you can change anytime" : "Personalized QR code linked to your contact details",
+    TAGS ? "Dark, Light and Clean designs, as a download or a printed sticker" : "Dark, Light and Clean designs plus a physical sticker option",
+    TAGS ? "One-tap call, WhatsApp and emergency contact from the scan page" : "One-tap call and email from the contact page",
+    TAGS ? "Buy for yourself, family or a whole society, in any quantity" : "Free 24-hour personalized preview before purchase",
     "Downloadable SVG ready for printing",
     "No app required for the person scanning",
   ],
@@ -153,7 +157,7 @@ export function ProductDetailPage({
                     onClick={onPrimaryAction}
                     className="inline-flex min-h-[58px] min-w-0 flex-1 items-center justify-center gap-2 rounded-2xl bg-[#00d980] px-3 text-sm font-bold text-[#03121d] shadow-xl shadow-emerald-950/30 transition hover:bg-[#18e895] cursor-pointer sm:min-h-[62px] sm:px-5 sm:text-base"
                   >
-                    Create My Sticker <ArrowRight size={19} />
+                    {TAGS ? "Get My Sticker" : "Create My Sticker"} <ArrowRight size={19} />
                   </button>
                   <div className="shrink-0 border-l border-white/45 pl-3 sm:pl-6">
                     <div className="flex items-baseline gap-2"><span className="text-2xl font-bold text-white sm:text-3xl">₹99</span><span className="text-sm text-slate-300 line-through">₹199</span></div>
@@ -163,7 +167,7 @@ export function ProductDetailPage({
 
                 <p className="mt-5 flex items-center gap-2 text-xs leading-5 text-slate-200 sm:text-sm">
                   <Eye size={21} className="flex-shrink-0 text-emerald-200" />
-                  Preview your personalized sticker before you buy.
+                  {TAGS ? "Scan the sample sticker to see exactly what people will see." : "Preview your personalized sticker before you buy."}
                 </p>
 
               </div>
@@ -173,13 +177,13 @@ export function ProductDetailPage({
           {onAlreadyPurchased && (
             <section className="border-b border-[#e6eee9] bg-white px-5 py-5 sm:px-8">
               <div className="mx-auto flex max-w-7xl flex-col items-center justify-center gap-2 text-center sm:flex-row sm:gap-3">
-                <span className="text-sm text-[#6b7a99]">Already purchased a sticker?</span>
+                <span className="text-sm text-[#6b7a99]">{TAGS ? "Already have a sticker?" : "Already purchased a sticker?"}</span>
                 <button
                   type="button"
                   onClick={onAlreadyPurchased}
                   className="inline-flex items-center gap-1.5 text-sm font-bold text-[#008d50] hover:text-[#006e3e] cursor-pointer"
                 >
-                  Get your QR sticker <ArrowRight size={15} />
+                  {TAGS ? "Activate or manage it" : "Get your QR sticker"} <ArrowRight size={15} />
                 </button>
               </div>
             </section>
@@ -188,7 +192,7 @@ export function ProductDetailPage({
           <section className="grid grid-cols-2 overflow-hidden rounded-b-[1.75rem] bg-white shadow-sm lg:grid-cols-4">
             {[
               { icon: ShieldCheck, title: "Keep your number off the sticker", text: "Your phone number is not printed on the sticker." },
-              { icon: Clock3, title: "Quick & easy to use", text: "Create, preview and order in minutes." },
+              { icon: Clock3, title: "Quick & easy to use", text: TAGS ? "Buy in a minute, activate in another." : "Create, preview and order in minutes." },
               { icon: CarFront, title: "Perfect for parked cars", text: "Useful when your parked car needs attention." },
               { icon: ShieldCheck, title: "Simple, useful & safe", text: "No app is required to contact you." },
             ].map(({ icon: Icon, title, text }, index) => (
@@ -261,14 +265,14 @@ export function ProductDetailPage({
           <section className="mx-5 mt-8 grid gap-8 sm:mx-8 lg:grid-cols-2">
             <div className="rounded-3xl bg-[#eefaf3] p-7 sm:p-9">
               <div className="text-xs font-mono uppercase tracking-widest text-[#008d50]">Before you buy</div>
-              <h2 className="mt-2 text-2xl font-bold text-[#0f1523]" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>See your personalized sticker first.</h2>
-              <p className="mt-4 text-sm leading-7 text-[#6b7a99]">Enter your details, choose Light or Dark, and generate a live preview before you pay. Your preview QR is temporary and expires after 24 hours.</p>
-              <button type="button" onClick={onPrimaryAction} className="mt-6 inline-flex items-center gap-2 text-sm font-bold text-[#008d50] hover:text-[#006e3e] cursor-pointer">Create my preview <ArrowRight size={15} /></button>
+              <h2 className="mt-2 text-2xl font-bold text-[#0f1523]" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>{TAGS ? "Try the sample sticker first." : "See your personalized sticker first."}</h2>
+              <p className="mt-4 text-sm leading-7 text-[#6b7a99]">{TAGS ? "Every design comes with a sample QR. Scan it with your phone to see the page people get: Call, WhatsApp and an emergency contact." : "Enter your details, choose Light or Dark, and generate a live preview before you pay. Your preview QR is temporary and expires after 24 hours."}</p>
+              <button type="button" onClick={onPrimaryAction} className="mt-6 inline-flex items-center gap-2 text-sm font-bold text-[#008d50] hover:text-[#006e3e] cursor-pointer">{TAGS ? "See the designs" : "Create my preview"} <ArrowRight size={15} /></button>
             </div>
             <div className="rounded-3xl border border-[#e4e8f0] bg-white p-7 shadow-sm sm:p-9">
               <div className="flex items-center gap-3 text-[#008d50]"><ShieldCheck size={19} /><span className="text-xs font-mono uppercase tracking-widest">Privacy</span></div>
               <h2 className="mt-3 text-2xl font-bold text-[#0f1523]" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>Your number isn't printed on the sticker.</h2>
-              <p className="mt-4 text-sm leading-7 text-[#6b7a99]">The sticker contains a QR code. When someone scans it, the contact page gives them one-tap options to call or email you.</p>
+              <p className="mt-4 text-sm leading-7 text-[#6b7a99]">{TAGS ? "The sticker contains only a QR code. You choose what the scan page shows (Call, WhatsApp, an emergency contact) and can change or turn it off anytime." : "The sticker contains a QR code. When someone scans it, the contact page gives them one-tap options to call or email you."}</p>
             </div>
           </section>
 
@@ -288,9 +292,9 @@ export function ProductDetailPage({
               </div>
               <div className="rounded-3xl border border-[#e4e8f0] bg-white p-7 shadow-sm sm:p-9">
                 <div className="text-xs font-mono uppercase tracking-widest text-[#4f46e5]">Simple purchase</div>
-                <h2 className="mt-2 text-2xl font-bold text-[#0f1523]" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>Personalize. Preview. Buy.</h2>
-                <p className="mt-4 text-sm leading-7 text-[#6b7a99]">Create your sticker first. You will see the personalized preview before the payment step.</p>
-                <button type="button" onClick={onPrimaryAction} className="mt-6 inline-flex items-center gap-2 rounded-2xl bg-[#00c878] px-5 py-3 text-sm font-bold text-[#03121d] hover:bg-[#18d688] cursor-pointer">Create My Sticker · ₹99 <ArrowRight size={16} /></button>
+                <h2 className="mt-2 text-2xl font-bold text-[#0f1523]" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>{TAGS ? "Buy. Stick. Activate." : "Personalize. Preview. Buy."}</h2>
+                <p className="mt-4 text-sm leading-7 text-[#6b7a99]">{TAGS ? "Pick a design and how many you need. After paying, scan your sticker, sign in with Google and add your vehicle number and phone. Buying for someone else? Share the activation link with them." : "Create your sticker first. You will see the personalized preview before the payment step."}</p>
+                <button type="button" onClick={onPrimaryAction} className="mt-6 inline-flex items-center gap-2 rounded-2xl bg-[#00c878] px-5 py-3 text-sm font-bold text-[#03121d] hover:bg-[#18d688] cursor-pointer">{TAGS ? "Get My Sticker" : "Create My Sticker"} · ₹99 <ArrowRight size={16} /></button>
               </div>
             </div>
           </section>
@@ -299,10 +303,19 @@ export function ProductDetailPage({
             <div className="text-xs font-mono uppercase tracking-widest text-[#06b6d4]">FAQ</div>
             <div className="mt-6 grid gap-7 md:grid-cols-2">
               {[
-                ["Can I preview it before buying?", "Yes. Your personalized preview works for 24 hours, so you can see the design and scan the QR before purchasing."],
-                ["Do I need an app?", "No. The QR opens the contact page in a normal mobile browser."],
-                ["Can I choose the design?", "Yes. Every design is available as a downloadable SVG or as a printed physical sticker. Choose your design and version in the builder."],
-                ["What do I receive after purchase?", "You can choose a downloadable sticker or a printed physical sticker when you create your order."],
+                ...(TAGS
+                  ? [
+                      ["How do I set it up?", "Scan your sticker, sign in with Google and add your vehicle number and phone. It takes about a minute, and you can change the details anytime."],
+                      ["Can I buy for family or a society?", "Yes. Buy as many as you need. You can activate them yourself or send each person their own activation link."],
+                      ["Do I need an app?", "No. Scanning opens a normal web page, and setting up your sticker happens in the browser too."],
+                      ["What if I sell my car or lose the sticker?", "Turn the sticker off from your dashboard. Scanning it will no longer show your details."],
+                    ]
+                  : [
+                      ["Can I preview it before buying?", "Yes. Your personalized preview works for 24 hours, so you can see the design and scan the QR before purchasing."],
+                      ["Do I need an app?", "No. The QR opens the contact page in a normal mobile browser."],
+                      ["Can I choose the design?", "Yes. Every design is available as a downloadable SVG or as a printed physical sticker. Choose your design and version in the builder."],
+                      ["What do I receive after purchase?", "You can choose a downloadable sticker or a printed physical sticker when you create your order."],
+                    ]),
               ].map(([question, answer]) => (
                 <div key={question}>
                   <h3 className="text-sm font-bold text-[#0f1523]">{question}</h3>
@@ -315,8 +328,8 @@ export function ProductDetailPage({
           <section className="mx-5 mb-8 mt-8 rounded-[2rem] bg-[#06131e] px-6 py-9 text-center sm:mx-8 sm:px-10 sm:py-12">
             <div className="mx-auto max-w-2xl">
               <div className="text-3xl font-bold text-white sm:text-4xl" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>Ready to create yours?</div>
-              <p className="mt-3 text-sm leading-6 text-slate-400">Personalize it, preview it, then decide.</p>
-              <button type="button" onClick={onPrimaryAction} className="mt-6 inline-flex items-center gap-2 rounded-2xl bg-[#00c878] px-7 py-3.5 text-sm font-bold text-[#03121d] hover:bg-[#18d688] cursor-pointer">Create My Sticker · ₹199 <ArrowRight size={16} /></button>
+              <p className="mt-3 text-sm leading-6 text-slate-400">{TAGS ? "Buy now, activate in a minute." : "Personalize it, preview it, then decide."}</p>
+              <button type="button" onClick={onPrimaryAction} className="mt-6 inline-flex items-center gap-2 rounded-2xl bg-[#00c878] px-7 py-3.5 text-sm font-bold text-[#03121d] hover:bg-[#18d688] cursor-pointer">{TAGS ? "Get My Sticker" : "Create My Sticker"} · ₹99 <ArrowRight size={16} /></button>
             </div>
           </section>
         </main>

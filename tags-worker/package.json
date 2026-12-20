@@ -6,7 +6,8 @@
     "deploy": "wrangler deploy",
     "typecheck": "tsc",
     "db:migrate:local": "wrangler d1 migrations apply richlifetools-tags --local",
-    "db:migrate:remote": "wrangler d1 migrations apply richlifetools-tags --remote"
+    "db:migrate:remote": "wrangler d1 migrations apply richlifetools-tags --remote",
+    "batch": "node scripts/create-batch.mjs"
   },
   "dependencies": {
     "arctic": "^3.7.0",

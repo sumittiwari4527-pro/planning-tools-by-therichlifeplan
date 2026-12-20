@@ -20,6 +20,8 @@ import { ParkingStickerBuilder } from "./features/parking/ParkingStickerBuilder"
 import { ParkingOrderSuccessPage } from "./features/parking/ParkingOrderSuccessPage";
 import { ParkingScanPage } from "./features/parking/ParkingScanPage";
 import { ParkingStickerDownloadPage } from "./features/parking/ParkingStickerDownloadPage";
+import { ParkingTagCheckout } from "./features/parking/ParkingTagCheckout";
+import { tagsEnabled, tagDashboardUrl } from "./features/parking/tags";
 import { MoneyFlowCheckout } from "./features/products/MoneyFlowCheckout";
 import { getProductBySlug, products } from "./data/products/products";
 import { ProductCard } from "./features/products/components/ProductCard";
@@ -561,11 +563,11 @@ export default function App() {
         {page === "parking" && <ParkingScanPage encryptedPayload={parkingEncryptedPayload} />}
         {page === "parking-success" && <ParkingOrderSuccessPage />}
         {page === "parking-download" && <ParkingStickerDownloadPage />}
-        {parkingActivationMode && <ParkingStickerBuilder key="parking-activation" activationMode onBack={() => routerNavigate(productPath("smart-parking-sticker"))} />}
+        {parkingActivationMode && (tagsEnabled() ? <RedirectToTagDashboard /> : <ParkingStickerBuilder key="parking-activation" activationMode onBack={() => routerNavigate(productPath("smart-parking-sticker"))} />)}
 
         {page === "products" && <ProductsPage onOpenProduct={(product) => routerNavigate(productPath(product.slug))} />}
 
-        {page === "product" && parkingBuilderMode && <ParkingStickerBuilder key="parking-create" onBack={() => routerNavigate(productPath("smart-parking-sticker"))} />}
+        {page === "product" && parkingBuilderMode && (tagsEnabled() ? <ParkingTagCheckout onBack={() => routerNavigate(productPath("smart-parking-sticker"))} /> : <ParkingStickerBuilder key="parking-create" onBack={() => routerNavigate(productPath("smart-parking-sticker"))} />)}
         {page === "product" && routeProduct?.slug === "moneyflow-budget-planner" && moneyFlowCheckoutMode && <MoneyFlowCheckout onBack={() => routerNavigate(productPath("moneyflow-budget-planner"))} />}
 
         {page === "product" && routeProduct?.slug === "digital-product-playbook" && <DigitalProductPlaybookPage />}
@@ -653,4 +655,12 @@ export default function App() {
       </footer>
     </div>
   );
+}
+
+/** "Already have a sticker?" goes to the tag dashboard once the ID-based tag service is on. */
+function RedirectToTagDashboard() {
+  useEffect(() => {
+    window.location.replace(tagDashboardUrl());
+  }, []);
+  return null;
 }

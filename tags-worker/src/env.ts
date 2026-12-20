@@ -6,16 +6,12 @@ export type Bindings = {
   GOOGLE_CLIENT_SECRET: string;
   RAZORPAY_KEY_ID: string;
   RAZORPAY_KEY_SECRET: string;
-  /** Resend API key for order emails. Optional: without it, emails are skipped (logged). */
-  RESEND_API_KEY?: string;
-  /** e.g. "RichLifeTools <stickers@richlifetools.com>" (domain must be verified in Resend). */
-  EMAIL_FROM?: string;
-  /** Where customer replies go, e.g. your support inbox. */
-  EMAIL_REPLY_TO?: string;
-  /** Local testing only (with ALLOW_DEV_LOGIN on localhost): base URL of a fake Razorpay API. */
-  RAZORPAY_API_BASE?: string;
+  /** Long random secret used to sign "activate this sticker" share links. */
+  TAG_LINK_SECRET: string;
   /** "true" only in .dev.vars. Ignored unless the request is to localhost. */
   ALLOW_DEV_LOGIN?: string;
+  /** Local testing only (with ALLOW_DEV_LOGIN on localhost): base URL of a fake Razorpay API. */
+  RAZORPAY_API_BASE?: string;
 };
 
 export type Env = { Bindings: Bindings };

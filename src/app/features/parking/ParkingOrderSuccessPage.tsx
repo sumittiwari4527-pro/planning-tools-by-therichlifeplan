@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
-import { ArrowRight, CheckCircle2, Copy, Download, Settings2, ShoppingBag } from "lucide-react";
+import { ArrowRight, CheckCircle2, Copy, Download, ShoppingBag } from "lucide-react";
 import QRCode from "qrcode";
 import { productPath } from "../../utils/routes";
 import { encryptParkingPayload, svgToDataUrl, type ParkingTheme } from "./parking";
 import { buildParkingTemplateSvg } from "./parkingTemplates";
-import { buildStickerForUrl, registerTagForOrder, tagsEnabled, type RegisteredTag } from "./tags";
+import { ParkingTagOrderSuccess, hasTagOrderProof } from "./ParkingTagOrderSuccess";
 
 export const PARKING_ORDER_SUCCESS_STORAGE_KEY = "richlifetools_parking_order_success";
 
-type SuccessData = { orderId: string; stickerDataUrl?: string; vehicle?: string; deliveryType?: "digital" | "physical"; addressLine?: string; shippingEmail?: string; shippingPhone?: string; city?: string; state?: string; pincode?: string; country?: string; scanUrl?: string; manageLink?: string; };
+type SuccessData = { orderId: string; stickerDataUrl?: string; vehicle?: string; deliveryType?: "digital" | "physical"; addressLine?: string; shippingEmail?: string; shippingPhone?: string; city?: string; state?: string; pincode?: string; country?: string; };
 
 const buildFinalSticker = async ({
   name,
@@ -58,7 +58,7 @@ const buildFinalSticker = async ({
   );
 };
 
-export function ParkingOrderSuccessPage() {
+function LegacyParkingOrderSuccessPage() {
   const [data, setData] = useState<SuccessData | null>(null);
   const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -91,32 +91,13 @@ export function ParkingOrderSuccessPage() {
           }
 
           const deliveryType = result.deliveryType === "physical" ? "physical" : "digital";
-          const theme: ParkingTheme = result.theme === "light" ? "light" : result.theme === "physical" ? "physical" : "dark";
-
-          // New ID-based sticker: short QR link + owner dashboard. Falls back to the old
-          // encrypted QR if the tag service isn't configured or can't be reached, so a
-          // paying customer always gets a working sticker.
-          let tag: RegisteredTag | null = null;
-          if (tagsEnabled()) {
-            try {
-              tag = await registerTagForOrder(verification);
-            } catch (tagError) {
-              console.error("Tag service unavailable, using legacy sticker", tagError);
-            }
-          }
-
-          const stickerDataUrl = deliveryType === "physical"
-            ? undefined
-            : tag
-              ? await buildStickerForUrl(tag.scanUrl, theme)
-              : await buildFinalSticker({
-                  name: String(result.name || ""), phone: String(result.phone || ""), email: String(result.email || ""),
-                  vehicle: String(result.vehicle || ""), theme, orderId: String(result.orderId),
-                });
+          const stickerDataUrl = deliveryType === "physical" ? undefined : await buildFinalSticker({
+            name: String(result.name || ""), phone: String(result.phone || ""), email: String(result.email || ""),
+            vehicle: String(result.vehicle || ""), theme: result.theme === "light" ? "light" : result.theme === "physical" ? "physical" : "dark", orderId: String(result.orderId),
+          });
           const successData: SuccessData = {
             orderId: String(result.orderId), ...(stickerDataUrl ? { stickerDataUrl } : {}), vehicle: String(result.vehicle || ""), deliveryType,
             addressLine: String(result.addressLine || ""), shippingEmail: String(result.shippingEmail || ""), shippingPhone: String(result.shippingPhone || ""), city: String(result.city || ""), state: String(result.state || ""), pincode: String(result.pincode || ""), country: String(result.country || ""),
-            ...(tag ? { scanUrl: tag.scanUrl, manageLink: tag.claimUrl || tag.manageUrl } : {}),
           };
 
           sessionStorage.setItem(PARKING_ORDER_SUCCESS_STORAGE_KEY, JSON.stringify(successData));
@@ -282,18 +263,6 @@ export function ParkingOrderSuccessPage() {
                   ) : (
                     <button type="button" onClick={downloadSticker} className="mt-6 inline-flex items-center justify-center gap-2 rounded-2xl bg-[#071421] px-6 py-3.5 text-sm font-bold text-white transition hover:bg-[#102331]"><Download size={17} /> Download your sticker</button>
                   )}
-
-                  {data.manageLink && (
-                    <div className="mx-auto mt-6 max-w-md rounded-2xl border border-[#dbe2ec] bg-white p-5 text-left">
-                      <div className="text-sm font-bold text-[#0f1523]">Manage your sticker anytime</div>
-                      <p className="mt-1 text-sm leading-6 text-[#6b7a99]">
-                        Sign in with Google to change your number, turn on WhatsApp or an emergency contact, see scans, or turn the sticker off if it's lost. No reprint needed.
-                      </p>
-                      <a href={data.manageLink} className="mt-4 inline-flex items-center gap-2 rounded-2xl bg-[#00b968] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#00a85a]">
-                        <Settings2 size={16} /> Manage your sticker
-                      </a>
-                    </div>
-                  )}
                 </>
               ) : (
                 <div className="mx-auto mt-8 max-w-md rounded-2xl bg-[#fff8ed] p-4 text-left text-sm leading-6 text-[#7a6651]">
@@ -322,4 +291,9 @@ export function ParkingOrderSuccessPage() {
       </main>
     </div>
   );
+}
+
+export function ParkingOrderSuccessPage() {
+  // Buy-first (ID-based) orders have their own order page; older orders keep the original one.
+  return hasTagOrderProof() ? <ParkingTagOrderSuccess /> : <LegacyParkingOrderSuccessPage />;
 }

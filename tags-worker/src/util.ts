@@ -71,3 +71,16 @@ export const cleanText = (value: unknown, max: number) =>
 export const whatsappDigits = (phone: string) => phone.replace(/\D/g, "");
 
 export const now = () => Date.now();
+
+const base64url = (bytes: ArrayBuffer) =>
+  btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+
+/**
+ * Secret part of an "activate this sticker" link. Derived from the sticker ID, so it never
+ * needs storing; bumping token_version invalidates links already shared.
+ */
+export const activationToken = async (secret: string, tagId: string, tokenVersion: number) => {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`activate:${tagId}:${tokenVersion}`));
+  return base64url(sig).slice(0, 22);
+};

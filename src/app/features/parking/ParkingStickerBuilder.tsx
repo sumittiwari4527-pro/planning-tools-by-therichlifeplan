@@ -15,7 +15,7 @@ import { PARKING_ORDER_SUCCESS_ROUTE } from "../../utils/routes";
 import { PARKING_ORDER_SUCCESS_STORAGE_KEY } from "./ParkingOrderSuccessPage";
 import { trackMetaEvent, trackMetaPurchase } from "../../utils/metaPixel";
 
-const PHONE_COUNTRIES = [
+export const PHONE_COUNTRIES = [
   ["IN", "India", "+91"], ["US", "United States", "+1"], ["CA", "Canada", "+1"], ["GB", "United Kingdom", "+44"],
   ["AU", "Australia", "+61"], ["NZ", "New Zealand", "+64"], ["DE", "Germany", "+49"], ["FR", "France", "+33"],
   ["NL", "Netherlands", "+31"], ["SE", "Sweden", "+46"], ["NO", "Norway", "+47"], ["DK", "Denmark", "+45"],
@@ -29,9 +29,9 @@ const PHONE_COUNTRIES = [
   ["MX", "Mexico", "+52"], ["ZA", "South Africa", "+27"], ["NG", "Nigeria", "+234"], ["KE", "Kenya", "+254"],
 ] as const;
 
-type PhoneCountryCode = (typeof PHONE_COUNTRIES)[number][0];
+export type PhoneCountryCode = (typeof PHONE_COUNTRIES)[number][0];
 
-const getBrowserCountry = (): PhoneCountryCode => {
+export const getBrowserCountry = (): PhoneCountryCode => {
   const supported = new Set(PHONE_COUNTRIES.map(([code]) => code));
 
   // On iOS Safari, navigator.language can be "en-US" even when the device is
@@ -176,7 +176,7 @@ const sendRazorpayPaymentNotification = async (result: Record<string, unknown>) 
   }
 };
 
-const loadRazorpayCheckout = () =>
+export const loadRazorpayCheckout = () =>
   new Promise<void>((resolve, reject) => {
     if (window.Razorpay) {
       resolve();

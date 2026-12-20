@@ -1,6 +1,6 @@
 import { Hono } from "hono";
-import { HTTPException } from "hono/http-exception";
 import type { Context } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { cors } from "hono/cors";
 import { csrf } from "hono/csrf";
 import { secureHeaders } from "hono/secure-headers";
@@ -14,22 +14,42 @@ import {
   startGoogleLogin,
   startSession,
 } from "./auth";
-import { createDb, SCAN_ACTIONS, type Db, type ScanAction, type TagContactUpdate } from "./db";
+import { createDb, SCAN_ACTIONS, type Db, type ScanAction, type Tag, type TagDetails, type User } from "./db";
 import type { Env } from "./env";
-import { sendOrderEmail } from "./email";
-import { verifyParkingPayment } from "./razorpay";
-import { cleanEmail, cleanPhone, cleanText, randomToken, sha256Hex, TAG_ID_PATTERN, TAG_ID_REGEX } from "./util";
-import { dashboardPage, editPage, loginPage, messagePage, scanPage } from "./views";
+import { verifyTagOrderPayment } from "./razorpay";
+import {
+  activationToken,
+  cleanEmail,
+  cleanPhone,
+  cleanText,
+  TAG_ID_PATTERN,
+  TAG_ID_REGEX,
+  timingSafeEqualStr,
+} from "./util";
+import {
+  activatePage,
+  dashboardPage,
+  editPage,
+  loginPage,
+  messagePage,
+  notActivatedPage,
+  scanPage,
+} from "./views";
 
 type Ctx = Context<Env>;
 
 const app = new Hono<Env>();
 const db = (c: Ctx): Db => createDb(c.env.DB);
 const origin = (c: Ctx) => new URL(c.req.url).origin;
+const loginRedirect = (c: Ctx) => {
+  const url = new URL(c.req.url);
+  return c.redirect(`/login?next=${encodeURIComponent(url.pathname + url.search)}`);
+};
 
 app.use("*", secureHeaders({ referrerPolicy: "no-referrer" }));
 // Form posts must come from this site. The JSON API below has its own CORS rules.
 app.use("/dashboard/*", csrf());
+app.use("/activate/*", csrf());
 app.use("/logout", csrf());
 app.use("/dev/*", csrf());
 
@@ -37,11 +57,34 @@ app.get("/", (c) => c.redirect(`${c.env.SITE_ORIGIN}/products/smart-parking-stic
 
 // ------------------------------------------------------------------ public scan page
 
+const DEMO: TagDetails & { id: string } = {
+  id: "demo",
+  display_name: "Rahul",
+  phone: "+910000000000",
+  email: "",
+  vehicle_no: "DL01AB1234",
+  show_call: 1,
+  show_email: 0,
+  whatsapp_enabled: 1,
+  whatsapp_phone: "",
+  emergency_enabled: 1,
+  emergency_name: "Brother",
+  emergency_phone: "+910000000000",
+};
+
+// Sample page for the preview QR on the product page. Buttons don't call anyone.
+app.get("/demo", (c) => {
+  const page = scanPage(DEMO, c.env.SITE_ORIGIN, { demo: true });
+  return c.html(String(page).replace(/href="(tel:|https:\/\/wa\.me)[^"]*"/g, 'href="#" onclick="return false"'));
+});
+
 app.get(`/:id{${TAG_ID_PATTERN}}`, async (c) => {
   const tag = await db(c).getTag(c.req.param("id"));
+  c.header("Cache-Control", "no-store");
   if (!tag) {
     return c.html(messagePage("Sticker not found", "This QR code isn't linked to a Smart Parking Sticker."), 404);
   }
+  if (tag.status === "unactivated") return c.html(notActivatedPage(tag.id));
   if (tag.status !== "active") {
     return c.html(
       messagePage("This sticker is turned off", "The owner has turned off this sticker, so no contact details are shown."),
@@ -49,7 +92,6 @@ app.get(`/:id{${TAG_ID_PATTERN}}`, async (c) => {
     );
   }
   c.executionCtx.waitUntil(db(c).logScan(tag.id, "view").catch(() => {}));
-  c.header("Cache-Control", "no-store");
   return c.html(scanPage(tag, c.env.SITE_ORIGIN));
 });
 
@@ -70,7 +112,10 @@ app.post("/api/events", async (c) => {
   }
 });
 
-// ------------------------------------------------------------------ order → tag (called by richlifetools.com)
+// ------------------------------------------------------------------ paid order → stickers (called by richlifetools.com)
+
+const activateUrl = async (c: Ctx, tag: Tag) =>
+  `${origin(c)}/activate/${tag.id}?t=${await activationToken(c.env.TAG_LINK_SECRET, tag.id, tag.token_version)}`;
 
 app.use("/api/orders/*", (c, next) =>
   cors({ origin: c.env.SITE_ORIGIN, allowMethods: ["POST"], allowHeaders: ["Content-Type"], maxAge: 86400 })(c, next)
@@ -85,7 +130,7 @@ app.post("/api/orders/register", async (c) => {
   }
 
   try {
-    const order = await verifyParkingPayment(
+    const verified = await verifyTagOrderPayment(
       {
         orderId: String(body.razorpay_order_id ?? ""),
         paymentId: String(body.razorpay_payment_id ?? ""),
@@ -99,59 +144,36 @@ app.post("/api/orders/register", async (c) => {
       }
     );
 
-    const claimToken = randomToken();
-    const claimHash = await sha256Hex(claimToken);
-    const d = db(c);
-    const { tag } = await d.createTagForOrder({
-      orderId: order.orderId,
-      delivery: order.delivery,
-      theme: order.theme,
-      claimHash,
-      display_name: order.name,
-      phone: order.phone,
-      email: order.email,
-      vehicle_no: order.vehicle,
-    });
-
-    await d.addTagEmails(tag.id, order.emails);
-
-    // Calling again for the same order (e.g. page refresh) issues a fresh claim link until it's claimed.
-    let claimUrl: string | null = null;
-    if (!tag.owner_id) {
-      if (tag.claim_hash !== claimHash) await d.setClaimHash(tag.id, claimHash);
-      claimUrl = `${origin(c)}/claim/${tag.id}?t=${encodeURIComponent(claimToken)}`;
-    }
-
-    // One-time order email with its own long-lived claim link (sent in the background).
-    if (order.contactEmail && !tag.order_email_sent_at) {
-      const emailToken = tag.owner_id ? null : randomToken();
-      if (await d.reserveOrderEmail(tag.id, emailToken ? await sha256Hex(emailToken) : null)) {
-        const dashboardUrl = `${origin(c)}/dashboard/${tag.id}`;
-        c.executionCtx.waitUntil(
-          sendOrderEmail(c.env, {
-            to: order.contactEmail,
-            vehicle: tag.vehicle_no,
-            orderId: order.orderId,
-            delivery: tag.delivery ?? "digital",
-            scanUrl: `${origin(c)}/${tag.id}`,
-            claimUrl: emailToken ? `${origin(c)}/claim/${tag.id}?t=${encodeURIComponent(emailToken)}` : null,
-            dashboardUrl,
-            downloadUrl: `${c.env.SITE_ORIGIN}/parking/sticker?tag=${tag.id}&theme=${tag.theme || "dark"}`,
-          })
-            .then((sent) => (sent ? undefined : d.releaseOrderEmail(tag.id)))
-            .catch(() => d.releaseOrderEmail(tag.id))
-        );
-      }
-    }
+    const { order, tags } = await db(c).createOrder(
+      {
+        id: verified.orderId,
+        payment_id: verified.paymentId,
+        delivery: verified.delivery,
+        theme: verified.theme,
+        quantity: verified.quantity,
+        amount: verified.amount,
+        buyer_phone: verified.buyerPhone,
+      },
+      verified.emails,
+      // Digital orders get their stickers now. Printed orders are posted from stock.
+      verified.delivery === "digital" ? verified.quantity : 0
+    );
 
     return c.json({
-      tagId: tag.id,
-      scanUrl: `${origin(c)}/${tag.id}`,
-      claimUrl,
-      manageUrl: `${origin(c)}/dashboard/${tag.id}`,
-      delivery: tag.delivery,
-      theme: tag.theme,
-      vehicle: tag.vehicle_no,
+      orderId: order.id,
+      delivery: order.delivery,
+      quantity: order.quantity,
+      theme: order.theme,
+      dashboardUrl: `${origin(c)}/dashboard`,
+      stickers: await Promise.all(
+        tags.map(async (t) => ({
+          id: t.id,
+          status: t.status,
+          scanUrl: `${origin(c)}/${t.id}`,
+          // Only handed out while the sticker is still waiting to be activated.
+          activateUrl: t.status === "unactivated" ? await activateUrl(c, t) : null,
+        }))
+      ),
     });
   } catch (error) {
     return c.json({ error: error instanceof Error ? error.message : "Unable to register this order." }, 402);
@@ -190,102 +212,34 @@ app.post("/logout", async (c) => {
 app.post("/dev/login", async (c) => {
   if (!devLoginAllowed(c)) return c.notFound();
   const form = await c.req.parseBody();
-  const user = await db(c).upsertGoogleUser("dev-user", "dev@example.com", "Local Tester");
+  const email = cleanEmail(form.email) || "dev@example.com";
+  const user = await db(c).upsertGoogleUser(`dev-${email}`, email.toLowerCase(), "Local Tester");
   await startSession(c, db(c), user);
-  await db(c).linkTagsByEmail(user.id, user.email);
   return c.redirect(safeNext(String(form.next ?? "")));
 });
 
-// ------------------------------------------------------------------ claim a purchased sticker
+// ------------------------------------------------------------------ activation
 
-app.get(`/claim/:id{${TAG_ID_PATTERN}}`, async (c) => {
-  const id = c.req.param("id");
-  const token = c.req.query("t") ?? "";
-  const d = db(c);
-  const user = await currentUser(c, d);
-  if (!user) return c.redirect(`/login?next=${encodeURIComponent(`/claim/${id}?t=${encodeURIComponent(token)}`)}`);
-
-  const tag = await d.getTag(id);
-  if (!tag) return c.html(messagePage("Sticker not found", "This link doesn't match a sticker."), 404);
-  if (tag.owner_id === user.id) return c.redirect(`/dashboard/${id}`);
-  if (tag.owner_id) {
-    return c.html(
-      messagePage(
-        "Already in another account",
-        "This sticker is already managed by a different Google account. Sign in with that account, or contact support with your order number.",
-        { href: "/dashboard", label: "Go to my stickers" }
-      ),
-      409
-    );
+/**
+ * Who may activate a sticker that isn't set up yet:
+ * - stickers from a website order: the buyer (signed in with an email from the order),
+ *   or anyone holding the buyer's share link
+ * - printed stock (shops, Amazon, posted orders): whoever scans it first and signs in
+ */
+const canActivate = async (c: Ctx, tag: Tag, user: User, token: string) => {
+  if (tag.status !== "unactivated") return false;
+  if (!tag.order_id) return true;
+  if (token) {
+    const expected = await activationToken(c.env.TAG_LINK_SECRET, tag.id, tag.token_version);
+    if (timingSafeEqualStr(expected, token)) return true;
   }
-  if (!token || !(await d.claimTag(id, await sha256Hex(token), user.id))) {
-    return c.html(
-      messagePage(
-        "This link has expired",
-        "Open the latest 'Manage your sticker' link from your order page, or contact support with your order number.",
-        { href: "/dashboard", label: "Go to my stickers" }
-      ),
-      400
-    );
-  }
-  return c.redirect(`/dashboard/${id}?added=1`);
-});
-
-// ------------------------------------------------------------------ dashboard (signed-in owners)
-
-const requireUser = async (c: Ctx) => {
-  const user = await currentUser(c, db(c));
-  return user;
+  return db(c).isOrderEmail(tag.order_id, user.email);
 };
 
-app.get("/dashboard", async (c) => {
-  const user = await requireUser(c);
-  if (!user) return c.redirect("/login?next=/dashboard");
-  // Picks up stickers bought with this email after the user signed in.
-  const linked = await db(c).linkTagsByEmail(user.id, user.email);
-  const tags = await db(c).listOwnerTags(user.id);
-  const flash = linked ? `${linked} new sticker${linked > 1 ? "s" : ""} added to your account from your orders.` : undefined;
-  return c.html(dashboardPage(user, tags, c.env.SITE_ORIGIN, flash));
-});
-
-const ownedTag = async (c: Ctx) => {
-  const user = await requireUser(c);
-  if (!user) return { user: null, tag: null };
-  const tag = await db(c).getTag(c.req.param("id") ?? "");
-  return { user, tag: tag && tag.owner_id === user.id ? tag : null };
-};
-
-const renderEdit = async (c: Ctx, flash?: { kind: "ok" | "err"; text: string }, status: 200 | 400 = 200) => {
-  const { user, tag } = await ownedTag(c);
-  if (!user) return c.redirect(`/login?next=${encodeURIComponent(new URL(c.req.url).pathname)}`);
-  if (!tag) return c.html(messagePage("Not found", "This sticker isn't in your account.", { href: "/dashboard", label: "My stickers" }), 404);
-  const summary = await db(c).scanSummary(tag.id, Date.now() - 30 * 86_400_000);
-  return c.html(
-    editPage(user, tag, { publicUrl: `${origin(c)}/${tag.id}`, siteOrigin: c.env.SITE_ORIGIN, summary, flash }),
-    status
-  );
-};
-
-app.get(`/dashboard/:id{${TAG_ID_PATTERN}}`, (c) => {
-  const q = c.req.query();
-  const flash =
-    "added" in q
-      ? { kind: "ok" as const, text: "Sticker added to your account. Check your details below and turn on WhatsApp or an emergency contact if you'd like." }
-      : "saved" in q
-        ? { kind: "ok" as const, text: "Saved. Your scan page is updated." }
-        : undefined;
-  return renderEdit(c, flash);
-});
-
-app.post(`/dashboard/:id{${TAG_ID_PATTERN}}`, async (c) => {
-  const { user, tag } = await ownedTag(c);
-  if (!user || !tag) return renderEdit(c);
-
-  const f = await c.req.parseBody();
+const readDetails = (f: Record<string, unknown>) => {
   const on = (name: string) => (f[name] === "1" ? 1 : 0);
-  const rawPhone = (name: string) => String(f[name] ?? "").trim();
-
-  const update: TagContactUpdate = {
+  const raw = (name: string) => String(f[name] ?? "").trim();
+  const d: TagDetails = {
     vehicle_no: cleanText(f.vehicle_no, 40).toUpperCase(),
     display_name: cleanText(f.display_name, 80),
     phone: cleanPhone(f.phone),
@@ -300,21 +254,143 @@ app.post(`/dashboard/:id{${TAG_ID_PATTERN}}`, async (c) => {
   };
 
   const errors: string[] = [];
-  if (update.vehicle_no.length < 2) errors.push("Enter your vehicle number.");
-  if (rawPhone("phone") && !update.phone) errors.push("Phone number doesn't look right. Use digits with country code, e.g. +919876543210.");
-  if (update.show_call && !update.phone) errors.push("Add a phone number to show the Call button.");
-  if (String(f.email ?? "").trim() && !update.email) errors.push("Email address doesn't look right.");
-  if (rawPhone("whatsapp_phone") && !update.whatsapp_phone) errors.push("WhatsApp number doesn't look right.");
-  if (update.whatsapp_enabled && !(update.whatsapp_phone || update.phone)) errors.push("Add a phone or WhatsApp number to turn on WhatsApp.");
-  const waNumber = update.whatsapp_phone || update.phone;
-  if (update.whatsapp_enabled && waNumber && !waNumber.startsWith("+") && !(rawPhone("whatsapp_phone") && !update.whatsapp_phone))
+  if (d.vehicle_no.length < 2) errors.push("Enter your vehicle number.");
+  if (raw("phone") && !d.phone) errors.push("Phone number doesn't look right. Use digits with country code, e.g. +919876543210.");
+  if (d.show_call && !d.phone) errors.push("Add a phone number to show the Call button.");
+  if (raw("email") && !d.email) errors.push("Email address doesn't look right.");
+  if (d.show_email && !d.email) errors.push("Add an email address to show the Email button.");
+  if (raw("whatsapp_phone") && !d.whatsapp_phone) errors.push("WhatsApp number doesn't look right.");
+  const waNumber = d.whatsapp_phone || d.phone;
+  if (d.whatsapp_enabled && !waNumber) errors.push("Add a phone or WhatsApp number to turn on WhatsApp.");
+  else if (d.whatsapp_enabled && !waNumber.startsWith("+") && !(raw("whatsapp_phone") && !d.whatsapp_phone))
     errors.push("WhatsApp needs the number with country code, e.g. +919876543210.");
-  if (rawPhone("emergency_phone") && !update.emergency_phone) errors.push("Emergency contact number doesn't look right.");
-  if (update.emergency_enabled && !update.emergency_phone) errors.push("Add an emergency contact number to turn on the emergency section.");
+  if (raw("emergency_phone") && !d.emergency_phone) errors.push("Emergency contact number doesn't look right.");
+  if (d.emergency_enabled && !d.emergency_phone) errors.push("Add an emergency contact number to turn on the emergency section.");
+  if (!d.show_call && !d.show_email && !d.whatsapp_enabled && !d.emergency_enabled)
+    errors.push("Turn on at least one way to contact you (Call, WhatsApp, Email or Emergency).");
+  return { details: d, errors };
+};
 
-  if (errors.length) return renderEdit(c, { kind: "err", text: errors.join(" ") }, 400);
+const blankDetails = (user: User): TagDetails => ({
+  vehicle_no: "",
+  display_name: (user.name || "").split(" ")[0] || "",
+  phone: "",
+  email: "",
+  show_call: 1,
+  show_email: 0,
+  whatsapp_enabled: 0,
+  whatsapp_phone: "",
+  emergency_enabled: 0,
+  emergency_name: "",
+  emergency_phone: "",
+});
 
-  await db(c).updateTagContact(tag.id, user.id, update);
+const activationGate = async (c: Ctx, user: User, token: string) => {
+  const tag = await db(c).getTag(c.req.param("id") ?? "");
+  if (!tag) return { tag: null, page: c.html(messagePage("Sticker not found", "This link doesn't match a sticker."), 404) };
+  if (tag.owner_id === user.id) return { tag: null, page: c.redirect(`/dashboard/${tag.id}`) };
+  if (tag.status !== "unactivated") {
+    return {
+      tag: null,
+      page: c.html(
+        messagePage(
+          "Already activated",
+          "This sticker has already been set up by someone. If it's yours and you didn't activate it, contact support with your order number or a photo of the sticker.",
+          { href: "/dashboard", label: "Go to my stickers" }
+        ),
+        409
+      ),
+    };
+  }
+  if (!(await canActivate(c, tag, user, token))) {
+    return {
+      tag: null,
+      page: c.html(
+        messagePage(
+          "Only the buyer can activate this sticker",
+          `This sticker was bought on our website. Ask the person who bought it for the activation link, or sign in with the email used for the order. You're signed in as ${user.email}.`,
+          { href: "/dashboard", label: "Go to my stickers" }
+        ),
+        403
+      ),
+    };
+  }
+  return { tag, page: null };
+};
+
+app.get(`/activate/:id{${TAG_ID_PATTERN}}`, async (c) => {
+  const user = await currentUser(c, db(c));
+  if (!user) return loginRedirect(c);
+  const token = c.req.query("t") ?? "";
+  const { tag, page } = await activationGate(c, user, token);
+  if (!tag) return page;
+  return c.html(activatePage(user, tag.id, blankDetails(user), { token }));
+});
+
+app.post(`/activate/:id{${TAG_ID_PATTERN}}`, async (c) => {
+  const user = await currentUser(c, db(c));
+  if (!user) return loginRedirect(c);
+  const f = await c.req.parseBody();
+  const token = String(f.t ?? "");
+  const { tag, page } = await activationGate(c, user, token);
+  if (!tag) return page;
+
+  const { details, errors } = readDetails(f);
+  if (errors.length) {
+    return c.html(activatePage(user, tag.id, details, { token, flash: { kind: "err", text: errors.join(" ") } }), 400);
+  }
+  if (!(await db(c).activateTag(tag.id, user.id, details))) {
+    return c.html(messagePage("Already activated", "Someone activated this sticker a moment ago."), 409);
+  }
+  return c.redirect(`/dashboard/${tag.id}?activated=1`);
+});
+
+// ------------------------------------------------------------------ dashboard (signed-in owners)
+
+app.get("/dashboard", async (c) => {
+  const user = await currentUser(c, db(c));
+  if (!user) return loginRedirect(c);
+  const d = db(c);
+  const [tags, pendingTags] = await Promise.all([d.listOwnerTags(user.id), d.pendingTagsForEmail(user.email)]);
+  const pending = await Promise.all(pendingTags.map(async (tag) => ({ tag, activateUrl: await activateUrl(c, tag) })));
+  return c.html(dashboardPage(user, tags, pending, c.env.SITE_ORIGIN));
+});
+
+const ownedTag = async (c: Ctx) => {
+  const user = await currentUser(c, db(c));
+  if (!user) return { user: null, tag: null };
+  const tag = await db(c).getTag(c.req.param("id") ?? "");
+  return { user, tag: tag && tag.owner_id === user.id ? tag : null };
+};
+
+const renderEdit = async (c: Ctx, flash?: { kind: "ok" | "err"; text: string }, status: 200 | 400 = 200, values?: TagDetails) => {
+  const { user, tag } = await ownedTag(c);
+  if (!user) return loginRedirect(c);
+  if (!tag) return c.html(messagePage("Not found", "This sticker isn't in your account.", { href: "/dashboard", label: "My stickers" }), 404);
+  const summary = await db(c).scanSummary(tag.id, Date.now() - 30 * 86_400_000);
+  return c.html(
+    editPage(user, { ...tag, ...(values ?? {}) }, { publicUrl: `${origin(c)}/${tag.id}`, siteOrigin: c.env.SITE_ORIGIN, summary, flash }),
+    status
+  );
+};
+
+app.get(`/dashboard/:id{${TAG_ID_PATTERN}}`, (c) => {
+  const q = c.req.query();
+  const flash =
+    "activated" in q
+      ? { kind: "ok" as const, text: "Your sticker is active. Scan it to see what others will see." }
+      : "saved" in q
+        ? { kind: "ok" as const, text: "Saved. Your scan page is updated." }
+        : undefined;
+  return renderEdit(c, flash);
+});
+
+app.post(`/dashboard/:id{${TAG_ID_PATTERN}}`, async (c) => {
+  const { user, tag } = await ownedTag(c);
+  if (!user || !tag) return renderEdit(c);
+  const { details, errors } = readDetails(await c.req.parseBody());
+  if (errors.length) return renderEdit(c, { kind: "err", text: errors.join(" ") }, 400, details);
+  await db(c).updateTagDetails(tag.id, user.id, details);
   return c.redirect(`/dashboard/${tag.id}?saved=1`);
 });
 

@@ -4,7 +4,5 @@ GOOGLE_CLIENT_ID=your-google-oauth-client-id
 GOOGLE_CLIENT_SECRET=your-google-oauth-client-secret
 RAZORPAY_KEY_ID=rzp_test_xxx
 RAZORPAY_KEY_SECRET=your-test-secret
-# Optional: order emails via Resend (leave empty locally to just log them)
-RESEND_API_KEY=
-EMAIL_FROM=RichLifeTools <stickers@richlifetools.com>
+TAG_LINK_SECRET=any-long-random-string-for-local-testing
 ALLOW_DEV_LOGIN=true
