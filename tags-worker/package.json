@@ -1,0 +1,23 @@
+{
+  "name": "richlifetools-tags",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc",
+    "db:migrate:local": "wrangler d1 migrations apply richlifetools-tags --local",
+    "db:migrate:remote": "wrangler d1 migrations apply richlifetools-tags --remote"
+  },
+  "dependencies": {
+    "arctic": "^3.7.0",
+    "hono": "^5.0.3",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/qrcode": "^1.5.6",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.176.0"
+  },
+  "private": true
+}

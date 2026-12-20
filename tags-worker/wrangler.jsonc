@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "richlifetools-tags",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+
+  // Uncomment after richlifetools.com is on Cloudflare DNS (see README, step 4).
+  // "routes": [{ "pattern": "tag.richlifetools.com", "custom_domain": true }],
+
+  "vars": {
+    "SITE_ORIGIN": "https://www.richlifetools.com"
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "richlifetools-tags",
+      // Replace with the ID printed by: npx wrangler d1 create richlifetools-tags
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ]
+  // Secrets (set with `npx wrangler secret put NAME`, never commit them):
+  // GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET
+}

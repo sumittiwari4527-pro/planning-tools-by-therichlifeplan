@@ -65,7 +65,9 @@ export default async function handler(req: any, res: any) {
 
     const notes = order.notes || {};
     const physicalOrder = notes.deliveryType === "physical";
-    const expectedAmount = physicalOrder ? 39900 : 19900;
+    // Digital is ₹99 (create-order.ts); ₹199 is still accepted for orders placed before the price change.
+    const allowedAmounts = physicalOrder ? [39900] : [9900, 19900];
+    const expectedAmount = allowedAmounts.includes(order.amount) ? order.amount : -1;
     const capturedPayment = Array.isArray(payments?.items) ? payments.items.find((payment: any) => payment.order_id === orderId && payment.id === paymentId && payment.amount === expectedAmount && payment.currency === "INR" && payment.status === "captured") : null;
     if (order.id !== orderId || order.amount !== expectedAmount || order.currency !== "INR" || notes.product !== "smart-parking-sticker" || (physicalOrder && (notes.country !== "India" || String(notes.addressLine || "").length < 5 || !/^[1-9][0-9]{5}$/.test(String(notes.pincode || "")) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(notes.shippingEmail || "")) || !/^\+?[0-9]{7,15}$/.test(String(notes.shippingPhone || "")))) || !capturedPayment) {
       return json(res, 402, { error: "Razorpay payment has not been captured for this order." });

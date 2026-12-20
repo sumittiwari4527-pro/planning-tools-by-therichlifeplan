@@ -45,7 +45,9 @@ const getVerifiedOrder = async (orderId: string, paymentId: string, keyId: strin
 
   const notes = order.notes || {};
   const physicalOrder = notes.deliveryType === "physical";
-  const expectedAmount = physicalOrder ? 39900 : 19900;
+  // Digital is ₹99 (create-order.ts); ₹199 is still accepted for orders placed before the price change.
+    const allowedAmounts = physicalOrder ? [39900] : [9900, 19900];
+    const expectedAmount = allowedAmounts.includes(order.amount) ? order.amount : -1;
   const valid =
     order.id === orderId && order.amount === expectedAmount && order.currency === "INR" &&
     payment.order_id === orderId && payment.id === paymentId && payment.amount === expectedAmount &&

@@ -39,6 +39,10 @@
     {
       "source": "/parking/order-success",
       "destination": "/index.html"
+    },
+    {
+      "source": "/parking/sticker",
+      "destination": "/index.html"
     }
   ]
 }
