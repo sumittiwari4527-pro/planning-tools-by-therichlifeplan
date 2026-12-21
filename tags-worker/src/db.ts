@@ -53,8 +53,11 @@ export type Order = {
   quantity: number;
   amount: number;
   buyer_phone: string;
+  open_activation: number;
   created_at: number;
 };
+
+export type OrderSummary = Order & { total: number; set_up: number };
 
 export const SCAN_ACTIONS = ["view", "call", "whatsapp", "email", "emergency"] as const;
 export type ScanAction = (typeof SCAN_ACTIONS)[number];
@@ -136,10 +139,10 @@ export const createDb = (db: D1Database) => ({
     const statements = [
       db
         .prepare(
-          `INSERT INTO orders (id, payment_id, delivery, theme, quantity, amount, buyer_phone, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO orders (id, payment_id, delivery, theme, quantity, amount, buyer_phone, open_activation, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
-        .bind(order.id, order.payment_id, order.delivery, order.theme, order.quantity, order.amount, order.buyer_phone, ts),
+        .bind(order.id, order.payment_id, order.delivery, order.theme, order.quantity, order.amount, order.buyer_phone, order.open_activation, ts),
       ...emails.map((email) =>
         db.prepare("INSERT OR IGNORE INTO order_emails (order_id, email) VALUES (?, ?)").bind(order.id, email.toLowerCase())
       ),
@@ -176,12 +179,47 @@ export const createDb = (db: D1Database) => ({
     const { results } = await db
       .prepare(
         `SELECT tags.* FROM tags JOIN order_emails ON order_emails.order_id = tags.order_id
-         WHERE order_emails.email = ? AND tags.status = 'unactivated'
+         WHERE order_emails.email = ? AND tags.status = 'unactivated' AND tags.owner_id IS NULL
          ORDER BY tags.created_at DESC`
       )
       .bind(email.toLowerCase())
       .all<Tag>();
     return results;
+  },
+
+  /** Orders bought with this email, with how many of their stickers are set up. */
+  async ordersForEmail(email: string) {
+    const { results } = await db
+      .prepare(
+        `SELECT orders.*, COUNT(tags.id) AS total, SUM(tags.status != 'unactivated') AS set_up
+         FROM orders JOIN order_emails ON order_emails.order_id = orders.id
+         LEFT JOIN tags ON tags.order_id = orders.id
+         WHERE order_emails.email = ? AND orders.delivery = 'digital'
+         GROUP BY orders.id ORDER BY orders.created_at DESC`
+      )
+      .bind(email.toLowerCase())
+      .all<OrderSummary>();
+    return results;
+  },
+
+  async setOpenActivation(orderId: string, open: boolean) {
+    await db.prepare("UPDATE orders SET open_activation = ? WHERE id = ?").bind(open ? 1 : 0, orderId).run();
+  },
+
+  /**
+   * Stickers set up on the order page (no sign-in) belong to nobody yet. When the buyer signs in
+   * with an email from the order, they join that account so the buyer can edit them later.
+   */
+  async adoptOrderStickers(ownerId: string, email: string) {
+    const result = await db
+      .prepare(
+        `UPDATE tags SET owner_id = ?, updated_at = ?
+         WHERE owner_id IS NULL AND status != 'unactivated'
+           AND order_id IN (SELECT order_id FROM order_emails WHERE email = ?)`
+      )
+      .bind(ownerId, now(), email.toLowerCase())
+      .run();
+    return result.meta.changes;
   },
 
   // ---------- tags ----------
@@ -197,17 +235,47 @@ export const createDb = (db: D1Database) => ({
     return results;
   },
 
-  /** Atomically activates a sticker. Fails if someone else activated it first. */
-  async activateTag(tagId: string, ownerId: string, d: TagDetails) {
+  /**
+   * Atomically sets up a sticker. Fails if someone else set it up first, or if it now belongs to
+   * someone else. ownerId is null when the buyer sets it up on the order page without signing in.
+   */
+  async activateTag(tagId: string, ownerId: string | null, d: TagDetails) {
     const ts = now();
     const result = await db
       .prepare(
-        `UPDATE tags SET ${DETAIL_COLUMNS}, owner_id = ?, status = 'active', activated_at = ?, updated_at = ?
-         WHERE id = ? AND status = 'unactivated'`
+        `UPDATE tags SET ${DETAIL_COLUMNS}, owner_id = COALESCE(?, owner_id), status = 'active',
+           token_version = token_version + 1, activated_at = ?, updated_at = ?
+         WHERE id = ? AND status = 'unactivated' AND (owner_id IS NULL OR owner_id = ?)`
       )
-      .bind(...detailValues(d), ownerId, ts, ts, tagId)
+      .bind(...detailValues(d), ownerId, ts, ts, tagId, ownerId)
       .run();
     return result.meta.changes === 1;
+  },
+
+  /**
+   * Hands a sticker to a new owner: clears the old owner's details, puts it back to "not set up"
+   * for the new owner, and cancels any older links. Only succeeds if the link's version still matches.
+   */
+  async transferTag(tagId: string, fromOwnerId: string, toOwnerId: string, tokenVersion: number) {
+    const result = await db
+      .prepare(
+        `UPDATE tags SET owner_id = ?, status = 'unactivated', token_version = token_version + 1,
+           display_name = '', phone = '', email = '', vehicle_no = '', show_call = 1, show_email = 0,
+           whatsapp_enabled = 0, whatsapp_phone = '', emergency_enabled = 0, emergency_name = '',
+           emergency_phone = '', activated_at = NULL, updated_at = ?
+         WHERE id = ? AND owner_id = ? AND token_version = ?`
+      )
+      .bind(toOwnerId, now(), tagId, fromOwnerId, tokenVersion)
+      .run();
+    return result.meta.changes === 1;
+  },
+
+  /** Cancels any share or transfer link already handed out for this sticker. */
+  async cancelLinks(tagId: string, ownerId: string) {
+    await db
+      .prepare("UPDATE tags SET token_version = token_version + 1, updated_at = ? WHERE id = ? AND owner_id = ?")
+      .bind(now(), tagId, ownerId)
+      .run();
   },
 
   async updateTagDetails(tagId: string, ownerId: string, d: TagDetails) {

@@ -79,8 +79,15 @@ const base64url = (bytes: ArrayBuffer) =>
  * Secret part of an "activate this sticker" link. Derived from the sticker ID, so it never
  * needs storing; bumping token_version invalidates links already shared.
  */
-export const activationToken = async (secret: string, tagId: string, tokenVersion: number) => {
+const signedToken = async (secret: string, purpose: string, tagId: string, tokenVersion: number) => {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`activate:${tagId}:${tokenVersion}`));
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${purpose}:${tagId}:${tokenVersion}`));
   return base64url(sig).slice(0, 22);
 };
+
+export const activationToken = (secret: string, tagId: string, tokenVersion: number) =>
+  signedToken(secret, "activate", tagId, tokenVersion);
+
+/** One-time "take over this sticker" link created by its owner. */
+export const transferToken = (secret: string, tagId: string, tokenVersion: number) =>
+  signedToken(secret, "transfer", tagId, tokenVersion);

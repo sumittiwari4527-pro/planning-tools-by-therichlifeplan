@@ -16,7 +16,7 @@ import {
 } from "./auth";
 import { createDb, SCAN_ACTIONS, type Db, type ScanAction, type Tag, type TagDetails, type User } from "./db";
 import type { Env } from "./env";
-import { verifyTagOrderPayment } from "./razorpay";
+import { checkPaymentSignature, verifyTagOrderPayment } from "./razorpay";
 import {
   activationToken,
   cleanEmail,
@@ -25,8 +25,10 @@ import {
   TAG_ID_PATTERN,
   TAG_ID_REGEX,
   timingSafeEqualStr,
+  transferToken,
 } from "./util";
 import {
+  acceptTransferPage,
   activatePage,
   dashboardPage,
   editPage,
@@ -50,6 +52,7 @@ app.use("*", secureHeaders({ referrerPolicy: "no-referrer" }));
 // Form posts must come from this site. The JSON API below has its own CORS rules.
 app.use("/dashboard/*", csrf());
 app.use("/activate/*", csrf());
+app.use("/transfer/*", csrf());
 app.use("/logout", csrf());
 app.use("/dev/*", csrf());
 
@@ -153,6 +156,8 @@ app.post("/api/orders/register", async (c) => {
         quantity: verified.quantity,
         amount: verified.amount,
         buyer_phone: verified.buyerPhone,
+        // 6+ stickers: whoever gets each sticker scans it and sets it up, no links needed.
+        open_activation: verified.quantity >= 6 ? 1 : 0,
       },
       verified.emails,
       // Digital orders get their stickers now. Printed orders are posted from stock.
@@ -164,6 +169,7 @@ app.post("/api/orders/register", async (c) => {
       delivery: order.delivery,
       quantity: order.quantity,
       theme: order.theme,
+      openActivation: !!order.open_activation,
       dashboardUrl: `${origin(c)}/dashboard`,
       stickers: await Promise.all(
         tags.map(async (t) => ({
@@ -178,6 +184,40 @@ app.post("/api/orders/register", async (c) => {
   } catch (error) {
     return c.json({ error: error instanceof Error ? error.message : "Unable to register this order." }, 402);
   }
+});
+
+// Set up a sticker straight from the order page, without signing in. The Razorpay proof shows
+// this is the buyer. The sticker joins their account when they later sign in with the order email.
+app.post("/api/orders/setup", async (c) => {
+  let body: Record<string, any>;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: "Invalid request." }, 400);
+  }
+  const proof = {
+    orderId: String(body.razorpay_order_id ?? ""),
+    paymentId: String(body.razorpay_payment_id ?? ""),
+    signature: String(body.razorpay_signature ?? ""),
+  };
+  if (!(await checkPaymentSignature(proof, c.env.RAZORPAY_KEY_SECRET))) return c.json({ error: "Invalid payment details." }, 403);
+
+  const d = db(c);
+  const [order, tag] = await Promise.all([d.getOrder(proof.orderId), d.getTag(String(body.tagId ?? ""))]);
+  if (!order || order.payment_id !== proof.paymentId || !tag || tag.order_id !== order.id) {
+    return c.json({ error: "This sticker isn't part of your order." }, 404);
+  }
+  if (tag.status !== "unactivated") return c.json({ error: "This sticker is already set up." }, 409);
+  if (tag.owner_id) return c.json({ error: "This sticker has been given to someone else." }, 409);
+
+  const raw = (body.details ?? {}) as Record<string, unknown>;
+  const asForm = Object.fromEntries(
+    Object.entries(raw).map(([k, v]) => [k, typeof v === "boolean" ? (v ? "1" : "") : String(v ?? "")])
+  );
+  const { details, errors } = readDetails(asForm);
+  if (errors.length) return c.json({ error: errors.join(" ") }, 400);
+  if (!(await d.activateTag(tag.id, null, details))) return c.json({ error: "This sticker was set up a moment ago." }, 409);
+  return c.json({ ok: true, scanUrl: `${origin(c)}/${tag.id}` });
 });
 
 // ------------------------------------------------------------------ sign in / out
@@ -222,13 +262,16 @@ app.post("/dev/login", async (c) => {
 
 /**
  * Who may activate a sticker that isn't set up yet:
+ * - a sticker handed over with a transfer link: only its new owner
  * - stickers from a website order: the buyer (signed in with an email from the order),
- *   or anyone holding the buyer's share link
+ *   or anyone holding the buyer's share link; for bulk orders (6+), anyone who scans it
  * - printed stock (shops, Amazon, posted orders): whoever scans it first and signs in
  */
 const canActivate = async (c: Ctx, tag: Tag, user: User, token: string) => {
   if (tag.status !== "unactivated") return false;
+  if (tag.owner_id) return tag.owner_id === user.id; // handed over to this person
   if (!tag.order_id) return true;
+  if ((await db(c).getOrder(tag.order_id))?.open_activation) return true; // bulk order: scan to set up
   if (token) {
     const expected = await activationToken(c.env.TAG_LINK_SECRET, tag.id, tag.token_version);
     if (timingSafeEqualStr(expected, token)) return true;
@@ -288,7 +331,7 @@ const blankDetails = (user: User): TagDetails => ({
 const activationGate = async (c: Ctx, user: User, token: string) => {
   const tag = await db(c).getTag(c.req.param("id") ?? "");
   if (!tag) return { tag: null, page: c.html(messagePage("Sticker not found", "This link doesn't match a sticker."), 404) };
-  if (tag.owner_id === user.id) return { tag: null, page: c.redirect(`/dashboard/${tag.id}`) };
+  if (tag.owner_id === user.id && tag.status !== "unactivated") return { tag: null, page: c.redirect(`/dashboard/${tag.id}`) };
   if (tag.status !== "unactivated") {
     return {
       tag: null,
@@ -303,6 +346,12 @@ const activationGate = async (c: Ctx, user: User, token: string) => {
     };
   }
   if (!(await canActivate(c, tag, user, token))) {
+    if (tag.owner_id) {
+      return {
+        tag: null,
+        page: c.html(messagePage("This sticker belongs to someone else", "It was given to another account, and only they can set it up."), 403),
+      };
+    }
     return {
       tag: null,
       page: c.html(
@@ -351,9 +400,37 @@ app.get("/dashboard", async (c) => {
   const user = await currentUser(c, db(c));
   if (!user) return loginRedirect(c);
   const d = db(c);
-  const [tags, pendingTags] = await Promise.all([d.listOwnerTags(user.id), d.pendingTagsForEmail(user.email)]);
-  const pending = await Promise.all(pendingTags.map(async (tag) => ({ tag, activateUrl: await activateUrl(c, tag) })));
-  return c.html(dashboardPage(user, tags, pending, c.env.SITE_ORIGIN));
+  await d.adoptOrderStickers(user.id, user.email);
+  const [tags, pendingTags, orders] = await Promise.all([
+    d.listOwnerTags(user.id),
+    d.pendingTagsForEmail(user.email),
+    d.ordersForEmail(user.email),
+  ]);
+  const bulkOrders = orders.filter((o) => o.quantity >= 6);
+  const bulkIds = new Set(bulkOrders.map((o) => o.id));
+  // Small orders list each sticker; bulk orders get a summary with all links in one place.
+  const pending = await Promise.all(
+    pendingTags.filter((t) => !bulkIds.has(t.order_id!)).map(async (tag) => ({ tag, activateUrl: await activateUrl(c, tag) }))
+  );
+  const bulk = await Promise.all(
+    bulkOrders.map(async (order) => ({
+      order,
+      links: await Promise.all(
+        pendingTags.filter((t) => t.order_id === order.id).map(async (t) => activateUrl(c, t))
+      ),
+    }))
+  );
+  return c.html(dashboardPage(user, tags, pending, bulk, c.env.SITE_ORIGIN));
+});
+
+app.post("/dashboard/orders/:orderId/access", async (c) => {
+  const user = await currentUser(c, db(c));
+  if (!user) return loginRedirect(c);
+  const orderId = c.req.param("orderId");
+  if (!(await db(c).isOrderEmail(orderId, user.email))) return c.html(messagePage("Not found", "This order isn't yours."), 404);
+  const f = await c.req.parseBody();
+  await db(c).setOpenActivation(orderId, f.open === "1");
+  return c.redirect("/dashboard");
 });
 
 const ownedTag = async (c: Ctx) => {
@@ -367,9 +444,14 @@ const renderEdit = async (c: Ctx, flash?: { kind: "ok" | "err"; text: string }, 
   const { user, tag } = await ownedTag(c);
   if (!user) return loginRedirect(c);
   if (!tag) return c.html(messagePage("Not found", "This sticker isn't in your account.", { href: "/dashboard", label: "My stickers" }), 404);
+  if (tag.status === "unactivated") return c.redirect(`/activate/${tag.id}`);
+  const transferUrl =
+    "transfer" in c.req.query()
+      ? `${origin(c)}/transfer/${tag.id}?t=${await transferToken(c.env.TAG_LINK_SECRET, tag.id, tag.token_version)}`
+      : undefined;
   const summary = await db(c).scanSummary(tag.id, Date.now() - 30 * 86_400_000);
   return c.html(
-    editPage(user, { ...tag, ...(values ?? {}) }, { publicUrl: `${origin(c)}/${tag.id}`, siteOrigin: c.env.SITE_ORIGIN, summary, flash }),
+    editPage(user, { ...tag, ...(values ?? {}) }, { publicUrl: `${origin(c)}/${tag.id}`, siteOrigin: c.env.SITE_ORIGIN, summary, flash, transferUrl }),
     status
   );
 };
@@ -381,7 +463,9 @@ app.get(`/dashboard/:id{${TAG_ID_PATTERN}}`, (c) => {
       ? { kind: "ok" as const, text: "Your sticker is active. Scan it to see what others will see." }
       : "saved" in q
         ? { kind: "ok" as const, text: "Saved. Your scan page is updated." }
-        : undefined;
+        : "cancelled" in q
+          ? { kind: "ok" as const, text: "Links cancelled. Any share or transfer link you sent for this sticker no longer works." }
+          : undefined;
   return renderEdit(c, flash);
 });
 
@@ -400,6 +484,54 @@ app.post(`/dashboard/:id{${TAG_ID_PATTERN}}/status`, async (c) => {
   const f = await c.req.parseBody();
   await db(c).setTagStatus(tag.id, user.id, f.status === "disabled" ? "disabled" : "active");
   return c.redirect(`/dashboard/${tag.id}?saved=1`);
+});
+
+app.post(`/dashboard/:id{${TAG_ID_PATTERN}}/cancel-links`, async (c) => {
+  const { user, tag } = await ownedTag(c);
+  if (!user || !tag) return renderEdit(c);
+  await db(c).cancelLinks(tag.id, user.id);
+  return c.redirect(`/dashboard/${tag.id}?cancelled=1`);
+});
+
+// ------------------------------------------------------------------ transfer to someone else
+
+const transferGate = async (c: Ctx, user: User, token: string) => {
+  const tag = await db(c).getTag(c.req.param("id") ?? "");
+  const expired = c.html(
+    messagePage("This link has expired", "The owner may have cancelled it, or it was already used. Ask them for a new link."),
+    410
+  );
+  if (!tag || !tag.owner_id || !token) return { tag: null, page: expired };
+  const expected = await transferToken(c.env.TAG_LINK_SECRET, tag.id, tag.token_version);
+  if (!timingSafeEqualStr(expected, token)) return { tag: null, page: expired };
+  if (tag.owner_id === user.id) {
+    return {
+      tag: null,
+      page: c.html(messagePage("This is already your sticker", "Send this link to the person who should get the sticker.", { href: `/dashboard/${tag.id}`, label: "Back to sticker" })),
+    };
+  }
+  return { tag, page: null };
+};
+
+app.get(`/transfer/:id{${TAG_ID_PATTERN}}`, async (c) => {
+  const user = await currentUser(c, db(c));
+  if (!user) return loginRedirect(c);
+  const token = c.req.query("t") ?? "";
+  const { tag, page } = await transferGate(c, user, token);
+  if (!tag) return page;
+  return c.html(acceptTransferPage(user, tag.id, token));
+});
+
+app.post(`/transfer/:id{${TAG_ID_PATTERN}}`, async (c) => {
+  const user = await currentUser(c, db(c));
+  if (!user) return loginRedirect(c);
+  const token = String((await c.req.parseBody()).t ?? "");
+  const { tag, page } = await transferGate(c, user, token);
+  if (!tag) return page;
+  if (!(await db(c).transferTag(tag.id, tag.owner_id!, user.id, tag.token_version))) {
+    return c.html(messagePage("This link has expired", "Ask the owner for a new link."), 410);
+  }
+  return c.redirect(`/activate/${tag.id}`);
 });
 
 app.get(`/dashboard/:id{${TAG_ID_PATTERN}}/qr.svg`, async (c) => {

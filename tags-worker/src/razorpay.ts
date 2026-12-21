@@ -87,3 +87,13 @@ export const verifyTagOrderPayment = async (
     emails,
   };
 };
+
+/** Checks the checkout signature only. Used once the order is already saved and verified. */
+export const checkPaymentSignature = async (
+  proof: { orderId: string; paymentId: string; signature: string },
+  keySecret: string
+) => {
+  if (!/^order_[A-Za-z0-9]+$/.test(proof.orderId) || !/^pay_[A-Za-z0-9]+$/.test(proof.paymentId)) return false;
+  const expected = await hmacSha256Hex(keySecret, `${proof.orderId}|${proof.paymentId}`);
+  return timingSafeEqualStr(expected, String(proof.signature).toLowerCase());
+};

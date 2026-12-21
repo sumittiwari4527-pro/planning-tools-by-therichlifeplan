@@ -5,24 +5,31 @@ ID-based QR stickers: **buy first, activate later**. Runs on Cloudflare Workers 
 - **QR content:** `https://tag.richlifetools.com/k7x9m2qa`, an 8-character random ID. No personal data is in the QR.
 - **Every sticker starts "not activated".** Scanning it shows "This sticker isn't set up yet" with an **Activate** button.
 - **Activation:** sign in with Google, add the vehicle number and phone, and choose which buttons to show (Call, WhatsApp, Email, Emergency contact).
-- **Dashboard** (`/dashboard`): edit details, see scans, download the sticker again, turn it off if lost or the car is sold. Bought stickers that haven't been activated yet appear under **Ready to activate**, with Activate and Share buttons.
+- **Set up on the order page:** buyers can set up their sticker right after paying, **without signing in** (the payment proves it's theirs). It joins their account the first time they sign in with the order email.
+- **Dashboard** (`/dashboard`): edit details, see scans, download the sticker again, turn it off, or **give it to someone else** with a one-time transfer link. Unactivated stickers from small orders appear under **Ready to activate**. Bulk orders show "x of y set up" and a links-only switch.
 - **Old stickers** (`richlifetools.com/parking?data=…`) keep working on the main site.
 
 ## Who can activate a sticker
 
 | Sticker came from | Who can activate it |
 | --- | --- |
-| **Website, digital download** | The buyer: signed in with an email from the order (checkout email or the Razorpay email). Or **anyone the buyer sends the sticker's share link to**. A stranger who scans it can't. |
+| **Website order of 1–5 stickers** | The buyer: on the order page (no sign-in), or signed in with an email from the order. Or **anyone the buyer sends the sticker's share link to**. A stranger who scans it can't. |
+| **Website order of 6+ stickers (bulk)** | **Anyone who scans it and signs in**: the buyer hands the stickers out and each person sets up their own. The buyer can switch the order to **links only** in the dashboard. |
+| **Sticker handed over with a transfer link** | Only the new owner. The old owner's details are cleared and they lose access. |
 | **Printed stock** (posted website orders, Amazon, shops, societies) | **Whoever scans it first and signs in**, the same way Sampark and most pet-tag brands work. Tell buyers to activate before sticking. |
 
-Share links don't need storing: each one is signed with `TAG_LINK_SECRET`, and stops working once the sticker is activated.
+Share and transfer links don't need storing. Each one is signed with `TAG_LINK_SECRET` and the sticker's `token_version`, and stops working once used. Owners can also cancel a link from the dashboard, which bumps the version.
 
 ## How an order flows
 
 1. On richlifetools.com the customer picks a design, a quantity (1–50), Download or Printed, and enters email and phone (plus an address for printed). No sticker details.
 2. `api/razorpay/tag-create-order.ts` (Vercel) works out the price on the server and creates the Razorpay order.
 3. After payment, the order page sends the Razorpay proof to `POST /api/orders/register`. The worker re-checks it with Razorpay and saves the order. For digital orders it also creates one sticker per quantity.
-4. The order page shows each sticker with **Download**, **Activate** and **Share**. Printed orders show "on the way".
+4. The order page adapts to the quantity:
+   - **1 sticker:** a short setup form right on the page.
+   - **2–5:** one row per sticker with **Set up** and **Share**.
+   - **6+ (bulk):** **Print all / Save as PDF** plus "each person scans and sets up their own".
+   - **Printed orders:** "on the way".
 5. Your support inbox gets the order details through FormSubmit, including the address for printed orders.
 
 ## Code layout

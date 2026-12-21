@@ -1,5 +1,5 @@
 import { html, raw } from "hono/html";
-import type { Tag, TagDetails, User } from "./db";
+import type { OrderSummary, Tag, TagDetails, User } from "./db";
 import { whatsappDigits } from "./util";
 
 const STYLE = raw(`<style>
@@ -176,13 +176,38 @@ const topBar = (user: User) => html`<div class="top">
 </div>`;
 
 export type PendingTag = { tag: Tag; activateUrl: string };
+export type BulkOrder = { order: OrderSummary; links: string[] };
 
-export const dashboardPage = (user: User, tags: Tag[], pending: PendingTag[], siteOrigin: string, flash?: string) =>
+const bulkOrderCard = ({ order, links }: BulkOrder) => html`<div class="card" style="margin-bottom:16px">
+  <div class="body">
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center">
+      <div><h2>Bulk order · ${order.quantity} stickers</h2><div class="note">Order <code>${order.id}</code></div></div>
+      <span class="pill pill-on">${order.set_up} of ${order.total} set up</span>
+    </div>
+    ${order.open_activation
+      ? html`<p class="note" style="margin:0">Hand out the printed stickers. Each person <b>scans theirs and sets it up</b> with their own Google account. No links needed.</p>`
+      : html`<p class="note" style="margin:0"><b>Links only:</b> a sticker can only be set up by you or someone you send its link to. Copy the links below into your WhatsApp group or send them one by one.</p>`}
+    ${!order.open_activation && links.length
+      ? html`<textarea readonly rows="${Math.min(8, links.length)}" style="width:100%;font-family:ui-monospace,monospace;font-size:12px;border:1px solid #dbe2ec;border-radius:12px;padding:10px">${links.join("\n")}</textarea>
+          <button class="btn btn-line btn-sm" type="button" data-copy="${links.join("\n")}">Copy all ${links.length} links</button>`
+      : ""}
+    <form method="post" action="/dashboard/orders/${order.id}/access">
+      <input type="hidden" name="open" value="${order.open_activation ? "0" : "1"}" />
+      <button class="btn btn-line btn-sm" type="submit">${order.open_activation
+        ? "Switch to links only (more control)"
+        : "Let anyone who scans set up their sticker"}</button>
+    </form>
+  </div>
+</div>`;
+
+export const dashboardPage = (user: User, tags: Tag[], pending: PendingTag[], bulk: BulkOrder[], siteOrigin: string, flash?: string) =>
   layout(
     "My stickers",
     html`<main class="wrap wide">
       ${topBar(user)}
       ${flash ? html`<div class="flash ok" style="margin-bottom:14px">${flash}</div>` : ""}
+
+      ${bulk.map(bulkOrderCard)}
 
       ${pending.length
         ? html`<div class="card" style="margin-bottom:16px">
@@ -207,12 +232,12 @@ export const dashboardPage = (user: User, tags: Tag[], pending: PendingTag[], si
         <div class="body" style="padding-bottom:6px"><h2>My stickers</h2><div class="note">Signed in as ${user.email}</div></div>
         ${tags.length
           ? tags.map(
-              (t) => html`<a class="row" href="/dashboard/${t.id}" style="text-decoration:none">
+              (t) => html`<a class="row" href="${t.status === "unactivated" ? `/activate/${t.id}` : `/dashboard/${t.id}`}" style="text-decoration:none">
                 <div>
-                  <div style="font-weight:800;font-size:17px">${t.vehicle_no || "Untitled sticker"}</div>
+                  <div style="font-weight:800;font-size:17px">${t.vehicle_no || (t.status === "unactivated" ? "Sticker given to you" : "Untitled sticker")}</div>
                   <div class="note">ID <code>${t.id}</code></div>
                 </div>
-                <span class="pill ${t.status === "active" ? "pill-on" : "pill-off"}">${t.status === "active" ? "Active" : "Turned off"}</span>
+                <span class="pill ${t.status === "active" ? "pill-on" : "pill-off"}">${t.status === "active" ? "Active" : t.status === "unactivated" ? "Tap to set up" : "Turned off"}</span>
               </a>`
             )
           : html`<div class="row"><div class="note">No active stickers yet. To add one, scan your sticker and tap <b>Activate</b>, or use the activation link you were sent.</div></div>`}
@@ -289,6 +314,7 @@ export const editPage = (
     siteOrigin: string;
     summary: { counts: Record<string, number>; lastViewAt: number | null };
     flash?: { kind: "ok" | "err"; text: string };
+    transferUrl?: string;
   }
 ) => {
   const { counts, lastViewAt } = opts.summary;
@@ -335,6 +361,46 @@ export const editPage = (
         </button>
         <p class="note" style="text-align:center">When turned off, scanning shows no contact details.</p>
       </form>
-    </main>`
+
+      <div class="card" style="margin-top:16px">
+        <div class="body">
+          <h2 style="font-size:17px">Give this sticker to someone else</h2>
+          <p class="note" style="margin:0">Sold the car, or set this up for a family member? Send them a one-time link. When they open it and sign in with their Google account, the sticker becomes theirs, your details are removed, and they add their own.</p>
+          ${opts.transferUrl
+            ? html`<textarea readonly rows="2" style="width:100%;font-family:ui-monospace,monospace;font-size:12px;border:1px solid #dbe2ec;border-radius:12px;padding:10px">${opts.transferUrl}</textarea>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <a class="btn btn-wa btn-sm" href="https://wa.me/?text=${encodeURIComponent(`I'm giving you my Smart Parking Sticker. Open this link and sign in to make it yours: ${opts.transferUrl}`)}" rel="noopener">Send on WhatsApp</a>
+                  <button class="btn btn-line btn-sm" type="button" data-copy="${opts.transferUrl}">Copy link</button>
+                </div>
+                <form method="post" action="/dashboard/${tag.id}/cancel-links"><button class="btn btn-line btn-sm" type="submit">Cancel this link</button></form>`
+            : html`<a class="btn btn-line btn-sm" href="/dashboard/${tag.id}?transfer=1">Create transfer link</a>`}
+        </div>
+      </div>
+    </main>
+    <script>
+      document.querySelectorAll("[data-copy]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          navigator.clipboard.writeText(b.dataset.copy).then(function () { b.textContent = "Copied"; });
+        });
+      });
+    </script>`
   );
 };
+
+export const acceptTransferPage = (user: User, tagId: string, token: string) =>
+  layout(
+    "Accept sticker",
+    html`<main class="wrap">
+      ${topBar(user)}
+      <div class="card">
+        <div class="hero">${brand}<h1>Someone is giving you a sticker</h1><p>Sticker ID <code style="color:#fff">${tagId}</code></p></div>
+        <div class="body">
+          <p class="note" style="font-size:15px;margin:0">Accept it to add it to your account (${user.email}). The previous owner's details are removed, and you add your own vehicle number and phone next.</p>
+          <form method="post" action="/transfer/${tagId}">
+            <input type="hidden" name="t" value="${token}" />
+            <button class="btn btn-green" type="submit">Accept and set up</button>
+          </form>
+        </div>
+      </div>
+    </main>`
+  );

@@ -5,6 +5,7 @@ import type { ParkingTheme } from "./parking";
 import { PHONE_COUNTRIES, getBrowserCountry, loadRazorpayCheckout, type PhoneCountryCode } from "./ParkingStickerBuilder";
 import {
   TAG_MAX_QUANTITY,
+  TAG_ORDER_CONTACT_KEY,
   TAG_ORDER_PROOF_KEY,
   TAG_UNIT_PRICE,
   buildStickerForUrl,
@@ -143,6 +144,7 @@ export function ParkingTagCheckout({ onBack }: { onBack: () => void }) {
           };
           // The order page sends this proof to the tag service, which re-checks it with Razorpay.
           sessionStorage.setItem(TAG_ORDER_PROOF_KEY, JSON.stringify(proof));
+          sessionStorage.setItem(TAG_ORDER_CONTACT_KEY, JSON.stringify({ phone: fullPhone }));
           trackMetaPurchase(proof.razorpay_payment_id || proof.razorpay_order_id);
           notifySupport(proof.razorpay_order_id, proof.razorpay_payment_id);
           navigate(`${PARKING_ORDER_SUCCESS_ROUTE}?tag_order=${encodeURIComponent(proof.razorpay_order_id)}`, { replace: true });

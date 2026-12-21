@@ -27,6 +27,9 @@ CREATE TABLE orders (
   quantity     INTEGER NOT NULL,
   amount       INTEGER NOT NULL,       -- paise
   buyer_phone  TEXT NOT NULL DEFAULT '',
+  -- 1 = anyone who scans one of this order's stickers can set it up (default for 6+ stickers).
+  -- 0 = only the buyer or people they send a link to.
+  open_activation INTEGER NOT NULL DEFAULT 0,
   created_at   INTEGER NOT NULL
 );
 
@@ -52,11 +55,11 @@ CREATE TABLE tags (
   id                 TEXT PRIMARY KEY,           -- 8-char random ID in the QR
   type               TEXT NOT NULL DEFAULT 'car',
   status             TEXT NOT NULL DEFAULT 'unactivated' CHECK (status IN ('unactivated', 'active', 'disabled')),
-  owner_id           TEXT REFERENCES users(id),
+  owner_id           TEXT REFERENCES users(id),  -- NULL until someone signs in (stickers set up on the order page join the buyer's account at sign-in)
   order_id           TEXT REFERENCES orders(id), -- website digital orders: only the buyer (or their share link) can activate
   batch_id           TEXT REFERENCES batches(id),-- printed stock: first person to scan and sign in activates
   theme              TEXT NOT NULL DEFAULT 'dark',
-  token_version      INTEGER NOT NULL DEFAULT 0, -- bump to invalidate old share links (admin reset)
+  token_version      INTEGER NOT NULL DEFAULT 0, -- bumped on every handover; cancels old share/transfer links
 
   display_name       TEXT NOT NULL DEFAULT '',
   phone              TEXT NOT NULL DEFAULT '',
