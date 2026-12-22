@@ -106,7 +106,6 @@ export const products: Product[] = [
     category: "Productivity",
     type: "printable",
     price: 99,
-    originalPrice: 199,
     currency: "INR",
     coverLabel: "SMART\nPARKING STICKER",
     coverAccent: "#00b968",

@@ -1,0 +1,11 @@
+# Copy to .dev.vars for local testing. Never commit .dev.vars.
+SITE_ORIGIN=http://localhost:5173
+TAG_ORIGIN=http://tag.localhost:8787
+ACCOUNT_ORIGIN=http://account.localhost:8787
+GOOGLE_CLIENT_ID=your-google-oauth-client-id
+GOOGLE_CLIENT_SECRET=your-google-oauth-client-secret
+RAZORPAY_KEY_ID=rzp_test_xxx
+RAZORPAY_KEY_SECRET=your-test-secret
+RAZORPAY_WEBHOOK_SECRET=any-text-for-local-testing
+TAG_LINK_SECRET=any-long-random-string-for-local-testing
+ALLOW_DEV_LOGIN=true

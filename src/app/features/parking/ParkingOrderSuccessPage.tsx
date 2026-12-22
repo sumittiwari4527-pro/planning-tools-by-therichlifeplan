@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import { productPath } from "../../utils/routes";
 import { encryptParkingPayload, svgToDataUrl, type ParkingTheme } from "./parking";
 import { buildParkingTemplateSvg } from "./parkingTemplates";
+import { ParkingTagOrderSuccess, isTagOrderPage } from "./ParkingTagOrderSuccess";
 
 export const PARKING_ORDER_SUCCESS_STORAGE_KEY = "richlifetools_parking_order_success";
 
@@ -57,7 +58,7 @@ const buildFinalSticker = async ({
   );
 };
 
-export function ParkingOrderSuccessPage() {
+function LegacyParkingOrderSuccessPage() {
   const [data, setData] = useState<SuccessData | null>(null);
   const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -290,4 +291,9 @@ export function ParkingOrderSuccessPage() {
       </main>
     </div>
   );
+}
+
+export function ParkingOrderSuccessPage() {
+  // Buy-first (ID-based) orders have their own order page; older orders keep the original one.
+  return isTagOrderPage() ? <ParkingTagOrderSuccess /> : <LegacyParkingOrderSuccessPage />;
 }

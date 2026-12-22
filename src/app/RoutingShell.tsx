@@ -1,6 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import App from "./App";
-import { ARTICLE_ROUTES, TOOL_ROUTES, PARKING_ACTIVATION_ROUTE, PARKING_ORDER_SUCCESS_ROUTE } from "./utils/routes";
+import { ARTICLE_ROUTES, TOOL_ROUTES, PARKING_ACTIVATION_ROUTE, PARKING_ORDER_SUCCESS_ROUTE, PARKING_STICKER_DOWNLOAD_ROUTE } from "./utils/routes";
 
 export default function RoutingShell() {
   return (
@@ -16,6 +16,7 @@ export default function RoutingShell() {
         <Route path="/parking" element={<App />} />
         <Route path={PARKING_ACTIVATION_ROUTE} element={<App />} />
         <Route path={PARKING_ORDER_SUCCESS_ROUTE} element={<App />} />
+        <Route path={PARKING_STICKER_DOWNLOAD_ROUTE} element={<App />} />
         <Route path="/blog" element={<App />} />
         <Route path="/contact" element={<App />} />
         <Route path="/privacy" element={<App />} />
