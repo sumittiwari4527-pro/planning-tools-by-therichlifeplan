@@ -40,6 +40,20 @@ export type RegisteredTagOrder = {
   stickers: { id: string; status: string; scanUrl: string; activateUrl: string | null }[];
 };
 
+/** True when stickers can be created right now. Checked before payment, so nobody pays during an outage. */
+export const tagServiceReady = async () => {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(`${TAGS_BASE_URL}/api/health`, { cache: "no-store", signal: controller.signal });
+    return response.ok;
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+  }
+};
+
 /** The tag service re-verifies the payment with Razorpay itself, then returns the order's stickers. */
 export const registerTagOrder = async (proof: RazorpayProof): Promise<RegisteredTagOrder> => {
   const response = await fetch(`${TAGS_BASE_URL}/api/orders/register`, {

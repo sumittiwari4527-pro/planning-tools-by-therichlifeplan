@@ -1,4 +1,13 @@
-# Smart Parking tags (tag.richlifetools.com)
+# Smart Parking tags and customer accounts
+
+One Cloudflare Worker and one database, on two addresses:
+
+| Address | Used for |
+| --- | --- |
+| `tag.richlifetools.com` | The link inside every QR code and the page people see after scanning. **Never change it once stickers are out.** |
+| `account.richlifetools.com` | Google sign-in, activation, and one dashboard for all products (stickers today) |
+
+A page opened on the wrong address is redirected to the right one.
 
 ID-based QR stickers: **buy first, activate later**. Runs on Cloudflare Workers + D1.
 
@@ -46,62 +55,66 @@ Share and transfer links don't need storing. Each one is signed with `TAG_LINK_S
 
 ## One-time setup
 
+`richlifetools.com` DNS is already on Cloudflare. Run the commands from the `tags-worker` folder.
+
 ### 1. Install and log in
 ```bash
-cd tags-worker
 npm install
 npx wrangler login
 ```
 
 ### 2. Create the database
 ```bash
-npx wrangler d1 create richlifetools-tags
+npx wrangler d1 create richlifetools-tags --env=""
 ```
-Copy the `database_id` it prints into `wrangler.jsonc`, then:
+In `wrangler.jsonc`, replace `00000000-0000-0000-0000-000000000000` with the `database_id` it prints. If it offers to edit the file for you, answer no. Then:
 ```bash
 npm run db:migrate:remote
 ```
 
 ### 3. Google sign-in
 In [Google Cloud Console](https://console.cloud.google.com/apis/credentials):
-1. **OAuth consent screen:** External, app name "RichLifeTools", your support email. Scopes: `openid`, `email`, `profile`. Publish the app; these basic scopes don't need Google review.
-2. **Credentials → Create credentials → OAuth client ID → Web application**
-3. Authorized redirect URIs:
-   - `https://tag.richlifetools.com/auth/google/callback`
-   - `http://localhost:8787/auth/google/callback` (for local testing)
+1. **OAuth consent screen:** External, app name "RichLifeTools", your support email. Scopes: `openid`, `email`, `profile`. Publish the app.
+2. **Create credentials → OAuth client ID → Web application**
+3. Authorized redirect URI: `https://account.richlifetools.com/auth/google/callback`
 
 ### 4. Secrets
-Use the same Razorpay keys as on Vercel. For `TAG_LINK_SECRET`, paste any long random string (for example from `openssl rand -base64 32`) and keep it safe; changing it breaks share links already sent.
+Each command asks for the value. Use the same Razorpay keys as on Vercel.
 ```bash
-npx wrangler secret put GOOGLE_CLIENT_ID
-npx wrangler secret put GOOGLE_CLIENT_SECRET
-npx wrangler secret put RAZORPAY_KEY_ID
-npx wrangler secret put RAZORPAY_KEY_SECRET
-npx wrangler secret put TAG_LINK_SECRET
+npx wrangler secret put GOOGLE_CLIENT_ID --env=""
+npx wrangler secret put GOOGLE_CLIENT_SECRET --env=""
+npx wrangler secret put RAZORPAY_KEY_ID --env=""
+npx wrangler secret put RAZORPAY_KEY_SECRET --env=""
+npx wrangler secret put RAZORPAY_WEBHOOK_SECRET --env=""
+npx wrangler secret put TAG_LINK_SECRET --env=""
 ```
+The last two are random text you make up: run `openssl rand -hex 32` once for each. Keep them in a password manager. Changing `TAG_LINK_SECRET` later breaks share links already sent.
 
-### 5. Domain
-A Worker can use `tag.richlifetools.com` only if **richlifetools.com's DNS is on Cloudflare** (the free plan is fine).
-If your DNS is currently at Vercel or your registrar:
-1. Add the site in the Cloudflare dashboard. It copies your existing DNS records.
-2. Set the records that point to Vercel to **DNS only** (grey cloud) so Vercel keeps serving the main site.
-3. Change the nameservers at your registrar to the two Cloudflare gives you.
-
-Then uncomment the `routes` line in `wrangler.jsonc`.
-
-> Don't sell stickers with a `*.workers.dev` link. Printed QRs must use your own domain so you can move hosts later.
-
-### 6. Deploy
+### 5. Deploy
 ```bash
 npm run deploy
 ```
+Cloudflare creates both addresses with HTTPS. Check `https://tag.richlifetools.com/demo` (sample scan page) and `https://account.richlifetools.com` (sign-in).
+
+### 6. Razorpay webhook
+This saves paid orders even if the buyer closes the tab.
+In the Razorpay Dashboard (Live mode) → **Account & Settings → Webhooks → Add new webhook**:
+- URL: `https://account.richlifetools.com/api/razorpay/webhook`
+- Secret: the same value as `RAZORPAY_WEBHOOK_SECRET`
+- Events: `payment.captured` and `order.paid`
+
+Payments for other products are ignored. Also check that payments are set to be **captured automatically**.
 
 ### 7. Switch the website over
-In Vercel → Project → Settings → Environment Variables, add:
-```
-VITE_TAGS_BASE_URL=https://tag.richlifetools.com
-```
-Redeploy. The product page, checkout and order page switch to the new flow. Without this variable the site works exactly as before.
+In Vercel → Environment Variables (Production), add `VITE_TAGS_BASE_URL` = `https://tag.richlifetools.com`, then redeploy. Without it, the site works exactly as before.
+
+### Testing on a Vercel preview
+Add that preview's address to `EXTRA_SITE_ORIGINS` under `vars` in `wrangler.jsonc`, deploy, and set `VITE_TAGS_BASE_URL` for Preview only. Remove it afterwards.
+
+## If something goes wrong with an order
+- **Buyer closed the tab:** the webhook saved the order. They sign in at `account.richlifetools.com` with their order email to download, set up or share their stickers.
+- **Tag service down:** checkout stops before payment and asks the buyer to try again.
+- **Printed order without a FormSubmit email:** the buyer may have closed the tab. The delivery address is in the order's notes in the Razorpay Dashboard, so check there for paid orders regularly.
 
 ## Printed stock (batches)
 
@@ -119,25 +132,25 @@ Leave out `--remote` to try it on your local test database first. Ship posted we
 
 **See recent orders:**
 ```bash
-npx wrangler d1 execute richlifetools-tags --remote --command \
+npx wrangler d1 execute richlifetools-tags --remote --env="" --command \
   "SELECT id, delivery, quantity, amount/100 AS rupees, datetime(created_at/1000,'unixepoch') AS ordered FROM orders ORDER BY created_at DESC LIMIT 20"
 ```
 
 **Activation by batch or channel:**
 ```bash
-npx wrangler d1 execute richlifetools-tags --remote --command \
+npx wrangler d1 execute richlifetools-tags --remote --env="" --command \
   "SELECT b.name, b.channel, COUNT(t.id) AS stickers, SUM(t.status != 'unactivated') AS activated FROM batches b JOIN tags t ON t.batch_id = b.id GROUP BY b.id"
 ```
 
 **Reset a sticker** (someone activated a sticker that isn't theirs). Confirm the real owner first, with an order or a photo of the sticker. This clears the details, makes it "not activated" again and cancels old share links:
 ```bash
-npx wrangler d1 execute richlifetools-tags --remote --command \
+npx wrangler d1 execute richlifetools-tags --remote --env="" --command \
   "UPDATE tags SET status='unactivated', owner_id=NULL, token_version=token_version+1, display_name='', phone='', email='', vehicle_no='', whatsapp_enabled=0, whatsapp_phone='', emergency_enabled=0, emergency_name='', emergency_phone='', activated_at=NULL WHERE id='STICKER_ID'"
 ```
 
 **Buyer signed in with a different Google email** and can't see their digital stickers: add that email to the order.
 ```bash
-npx wrangler d1 execute richlifetools-tags --remote --command \
+npx wrangler d1 execute richlifetools-tags --remote --env="" --command \
   "INSERT INTO order_emails (order_id, email) VALUES ('order_XXXX', 'their@gmail.com')"
 ```
 
@@ -145,9 +158,9 @@ npx wrangler d1 execute richlifetools-tags --remote --command \
 ```bash
 cp .dev.vars.example .dev.vars
 npm run db:migrate:local
-npm run dev                      # http://localhost:8787
+npm run dev      # http://tag.localhost:8787 and http://account.localhost:8787 (use Chrome)
 ```
-`ALLOW_DEV_LOGIN=true` adds a "Local test sign-in" box where you can type any email. It only works on localhost and is ignored in production.
+`ALLOW_DEV_LOGIN=true` adds a "Local test sign-in" box. It only works on localhost and is ignored in production.
 
 ## Not built yet
 - Email-code sign-in for people without a Google account (planned)

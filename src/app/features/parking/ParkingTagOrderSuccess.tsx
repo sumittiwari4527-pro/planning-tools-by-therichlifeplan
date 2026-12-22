@@ -10,18 +10,13 @@ import {
   registerTagOrder,
   setupTagFromOrder,
   tagDashboardUrl,
+  tagsEnabled,
   type RazorpayProof,
   type RegisteredTagOrder,
   type TagSetupDetails,
 } from "./tags";
 
-export const hasTagOrderProof = () => {
-  try {
-    return !!sessionStorage.getItem(TAG_ORDER_PROOF_KEY) && new URLSearchParams(window.location.search).has("tag_order");
-  } catch {
-    return false;
-  }
-};
+export const isTagOrderPage = () => tagsEnabled() && new URLSearchParams(window.location.search).has("tag_order");
 
 type Sticker = RegisteredTagOrder["stickers"][number] & { image?: string; live?: boolean };
 
@@ -105,13 +100,14 @@ export function ParkingTagOrderSuccess() {
   const [stickers, setStickers] = useState<Sticker[]>([]);
   const [openForm, setOpenForm] = useState("");
   const [error, setError] = useState("");
+  const [recover, setRecover] = useState(false);
   const [copied, setCopied] = useState("");
 
   useEffect(() => {
     let active = true;
     const load = async (attempt = 0): Promise<void> => {
       try {
-        if (!proof) throw new Error("We couldn't find your payment details in this browser tab.");
+        if (!proof) return setRecover(true); // opened in another tab or browser
         const result = await registerTagOrder(proof);
         if (!active) return;
         setOrder(result);
@@ -122,7 +118,8 @@ export function ParkingTagOrderSuccess() {
       } catch (loadError) {
         // Razorpay can take a few seconds to mark a payment as captured.
         if (attempt < 3) return void window.setTimeout(() => load(attempt + 1), 2500);
-        if (active) setError(loadError instanceof Error ? loadError.message : "We couldn't load your order.");
+        console.error("Couldn't load the order", loadError);
+        if (active) setRecover(true);
       }
     };
     load();
@@ -155,19 +152,21 @@ export function ParkingTagOrderSuccess() {
     <div className="min-h-screen bg-[#f8f9fb] px-4 pb-16 pt-24">
       <main className="mx-auto max-w-3xl">
         <div className="rounded-3xl border border-[#e4e8f0] bg-white p-6 text-center shadow-sm sm:p-10">
-          <CheckCircle2 size={44} className="mx-auto text-[#00b968]" />
+          {proof && <CheckCircle2 size={44} className="mx-auto text-[#00b968]" />}
           <h1 className="mt-3 text-3xl font-bold tracking-tight text-[#0f1523]" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>
-            Payment successful
+            {proof ? "Payment successful" : "Find your stickers"}
           </h1>
           {order && <p className="mt-1 text-xs text-[#8b95aa]">Order {order.orderId}</p>}
 
-          {!order && !error && (
+          {!order && !recover && (
             <p className="mt-4 inline-flex items-center gap-2 text-sm text-[#6b7a99]"><Loader2 size={16} className="animate-spin" /> Preparing your stickers…</p>
           )}
-          {error && (
-            <p className="mx-auto mt-4 max-w-md rounded-2xl bg-amber-50 p-4 text-sm leading-6 text-amber-800">
-              {error} Your payment is safe. Please don't pay again; email richlifetools.support@gmail.com with your payment receipt and we'll sort it out.
-            </p>
+          {error && <p className="mx-auto mt-4 max-w-md rounded-2xl bg-amber-50 p-4 text-sm leading-6 text-amber-800">{error}</p>}
+          {recover && (
+            <div className="mx-auto mt-4 max-w-md rounded-2xl bg-amber-50 p-4 text-left text-sm leading-6 text-amber-900">
+              <b>If you've paid, please don't pay again.</b> Your order is saved separately from this page. Open your dashboard and sign in with Google using the <b>email from your order</b> to find your stickers.
+              <p className="mt-2">Not there after 10 minutes, or using a different email? Write to richlifetools.support@gmail.com with your payment receipt.</p>
+            </div>
           )}
 
           {order?.delivery === "physical" && (
@@ -252,7 +251,7 @@ export function ParkingTagOrderSuccess() {
           </div>
         )}
 
-        {order && (
+        {(order || recover) && (
           <div className="mt-6 rounded-3xl border border-[#e4e8f0] bg-white p-5 text-center shadow-sm">
             <p className="text-sm text-[#6b7a99]">
               To change details later, see scans, or give a sticker to someone else, open your dashboard and sign in with Google using the email from this order.

@@ -34,7 +34,7 @@ const layout = (title: string, body: unknown) => html`<!doctype html>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex, nofollow" />
-    <meta name="referrer" content="no-referrer" />
+    <meta name="referrer" content="same-origin" />
     <title>${title}</title>
     ${STYLE}
   </head>
@@ -44,6 +44,8 @@ const layout = (title: string, body: unknown) => html`<!doctype html>
 </html>`;
 
 const brand = html`<div class="brand"><div class="logo">RL</div><div>TheRichLifePlan<div class="kicker">Smart Parking</div></div></div>`;
+
+const accountBrand = html`<div class="brand"><div class="logo">RL</div><div>RichLifeTools<div class="kicker">My account</div></div></div>`;
 
 const ICON = {
   phone: raw(`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg>`),
@@ -118,7 +120,7 @@ export const scanPage = (tag: Tag | (TagDetails & { id: string }), siteOrigin: s
   );
 };
 
-export const notActivatedPage = (tagId: string) =>
+export const notActivatedPage = (tagId: string, accountOrigin: string) =>
   layout(
     "Sticker not set up yet",
     html`<main class="wrap">
@@ -126,7 +128,7 @@ export const notActivatedPage = (tagId: string) =>
         <div class="hero">${brand}<h1>This sticker isn't set up yet</h1><p>The owner hasn't added their contact details.</p></div>
         <div class="body">
           <p class="note" style="font-size:15px;margin:0">Is this your sticker? Set it up in under a minute: sign in with Google and add your vehicle number and phone.</p>
-          <a class="btn btn-green" href="/activate/${tagId}">Activate this sticker</a>
+          <a class="btn btn-green" href="${accountOrigin}/activate/${tagId}">Activate this sticker</a>
         </div>
       </div>
     </main>`
@@ -150,10 +152,10 @@ export const messagePage = (title: string, text: string, cta?: { href: string; l
 
 export const loginPage = (next: string, devLogin: boolean) =>
   layout(
-    "Sign in · Smart Parking",
+    "Sign in · RichLifeTools",
     html`<main class="wrap">
       <div class="card">
-        <div class="hero">${brand}<h1>Manage your stickers</h1><p>Sign in to edit your contact details, turn on WhatsApp or an emergency contact, and see scans.</p></div>
+        <div class="hero">${accountBrand}<h1>Sign in to your account</h1><p>Manage your Smart Parking Stickers: edit your contact details, turn on WhatsApp or an emergency contact, and see scans.</p></div>
         <div class="body" style="justify-items:center;padding:28px 20px">
           <a class="google" href="/login/google?next=${encodeURIComponent(next)}">
             ${raw(`<svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.9 6.1C12.4 13.7 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.5 2.9-2.2 5.4-4.7 7.1l7.6 5.9c4.4-4.1 6.9-10.1 6.9-17.5z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.6 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.9 2.3-8.3 2.3-6.3 0-11.6-4.2-13.5-10l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg>`)}
@@ -171,14 +173,17 @@ export const loginPage = (next: string, devLogin: boolean) =>
 // ---------------------------------------------------------------- dashboard
 
 const topBar = (user: User) => html`<div class="top">
-  ${brand}
+  ${accountBrand}
   <form method="post" action="/logout"><button class="btn btn-line btn-sm" type="submit" title="${user.email}">Sign out</button></form>
 </div>`;
 
 export type PendingTag = { tag: Tag; activateUrl: string };
-export type BulkOrder = { order: OrderSummary; links: string[] };
+export type BulkOrder = { order: OrderSummary; links: string[]; tagIds: string[] };
 
-const bulkOrderCard = ({ order, links }: BulkOrder) => html`<div class="card" style="margin-bottom:16px">
+const stickerPageUrl = (siteOrigin: string, ids: string[], theme: string) =>
+  `${siteOrigin}/parking/sticker?tag=${ids.join(",")}&theme=${theme || "dark"}`;
+
+const bulkOrderCard = ({ order, links, tagIds }: BulkOrder, siteOrigin: string) => html`<div class="card" style="margin-bottom:16px">
   <div class="body">
     <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center">
       <div><h2>Bulk order · ${order.quantity} stickers</h2><div class="note">Order <code>${order.id}</code></div></div>
@@ -191,6 +196,10 @@ const bulkOrderCard = ({ order, links }: BulkOrder) => html`<div class="card" st
       ? html`<textarea readonly rows="${Math.min(8, links.length)}" style="width:100%;font-family:ui-monospace,monospace;font-size:12px;border:1px solid #dbe2ec;border-radius:12px;padding:10px">${links.join("\n")}</textarea>
           <button class="btn btn-line btn-sm" type="button" data-copy="${links.join("\n")}">Copy all ${links.length} links</button>`
       : ""}
+    <a class="btn btn-navy btn-sm" href="${stickerPageUrl(siteOrigin, tagIds, order.theme)}" target="_blank" rel="noopener">Print or download the stickers</a>
+    ${!order.open_activation && links.length
+      ? html`<form method="post" action="/dashboard/orders/${order.id}/cancel-links"><button class="btn btn-line btn-sm" type="submit">Cancel links already sent</button></form>`
+      : ""}
     <form method="post" action="/dashboard/orders/${order.id}/access">
       <input type="hidden" name="open" value="${order.open_activation ? "0" : "1"}" />
       <button class="btn btn-line btn-sm" type="submit">${order.open_activation
@@ -200,14 +209,21 @@ const bulkOrderCard = ({ order, links }: BulkOrder) => html`<div class="card" st
   </div>
 </div>`;
 
-export const dashboardPage = (user: User, tags: Tag[], pending: PendingTag[], bulk: BulkOrder[], siteOrigin: string, flash?: string) =>
+export const dashboardPage = (user: User, tags: Tag[], pending: PendingTag[], bulk: BulkOrder[], printed: OrderSummary[], siteOrigin: string, flash?: string) =>
   layout(
-    "My stickers",
+    "My account · RichLifeTools",
     html`<main class="wrap wide">
       ${topBar(user)}
       ${flash ? html`<div class="flash ok" style="margin-bottom:14px">${flash}</div>` : ""}
 
-      ${bulk.map(bulkOrderCard)}
+      ${bulk.map((b) => bulkOrderCard(b, siteOrigin))}
+
+      ${printed.map(
+        (o) => html`<div class="card" style="margin-bottom:16px"><div class="body">
+          <div><h2>Printed order · ${o.quantity} sticker${o.quantity > 1 ? "s" : ""}</h2><div class="note">Order <code>${o.id}</code></div></div>
+          <p class="note" style="margin:0">Paid. We post these to your address. When they arrive, scan each one and tap <b>Activate</b> before sticking it.</p>
+        </div></div>`
+      )}
 
       ${pending.length
         ? html`<div class="card" style="margin-bottom:16px">
@@ -222,6 +238,8 @@ export const dashboardPage = (user: User, tags: Tag[], pending: PendingTag[], bu
                   <a class="btn btn-green btn-sm" href="/activate/${t.id}">Activate</a>
                   <a class="btn btn-wa btn-sm" href="https://wa.me/?text=${encodeURIComponent(`Here's your Smart Parking Sticker. Tap to set it up for your vehicle: ${activateUrl}`)}" rel="noopener">Share</a>
                   <button class="btn btn-line btn-sm" type="button" data-copy="${activateUrl}">Copy link</button>
+                  <a class="btn btn-line btn-sm" href="${stickerPageUrl(siteOrigin, [t.id], t.theme)}" target="_blank" rel="noopener">Download</a>
+                  <form method="post" action="/dashboard/pending/${t.id}/cancel-links"><button class="btn btn-line btn-sm" type="submit">Cancel sent link</button></form>
                 </div>
               </div>`
             )}
@@ -321,7 +339,7 @@ export const editPage = (
   const lastView = lastViewAt
     ? new Date(lastViewAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })
     : "Not scanned yet";
-  const downloadUrl = `${opts.siteOrigin}/parking/sticker?tag=${tag.id}&theme=${tag.theme || "dark"}`;
+  const downloadUrl = stickerPageUrl(opts.siteOrigin, [tag.id], tag.theme);
 
   return layout(
     `Edit · ${tag.vehicle_no}`,

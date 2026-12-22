@@ -9,7 +9,10 @@ const SESSION_COOKIE = "rlt_session";
 const OAUTH_COOKIE = "rlt_oauth";
 const SESSION_DAYS = 60;
 
-const isLocal = (c: Context<Env>) => new URL(c.req.url).hostname === "localhost" || new URL(c.req.url).hostname === "127.0.0.1";
+const isLocal = (c: Context<Env>) => {
+  const { hostname } = new URL(c.req.url);
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname.endsWith(".localhost");
+};
 
 const cookieOpts = (c: Context<Env>, maxAge: number) => ({
   path: "/",
@@ -24,7 +27,7 @@ export const safeNext = (value: string | undefined | null) =>
   value && value.startsWith("/") && !value.startsWith("//") && !value.startsWith("/\\") ? value : "/dashboard";
 
 const google = (c: Context<Env>) =>
-  new Google(c.env.GOOGLE_CLIENT_ID, c.env.GOOGLE_CLIENT_SECRET, `${new URL(c.req.url).origin}/auth/google/callback`);
+  new Google(c.env.GOOGLE_CLIENT_ID, c.env.GOOGLE_CLIENT_SECRET, `${c.env.ACCOUNT_ORIGIN}/auth/google/callback`);
 
 export const startGoogleLogin = (c: Context<Env>) => {
   const state = generateState();

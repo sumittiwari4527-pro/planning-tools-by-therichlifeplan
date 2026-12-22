@@ -16,6 +16,9 @@ export type VerifiedTagOrder = {
   emails: string[];
 };
 
+/** The payment will never match a sticker order, so retrying won't help. */
+export class NotATagOrder extends Error {}
+
 type Creds = { keyId: string; keySecret: string; apiBase?: string };
 
 const fetchRazorpay = async (path: string, { keyId, keySecret, apiBase }: Creds) => {
@@ -42,17 +45,22 @@ export const verifyTagOrderPayment = async (
   const expected = await hmacSha256Hex(creds.keySecret, `${orderId}|${paymentId}`);
   if (!timingSafeEqualStr(expected, signature.toLowerCase())) throw new Error("Invalid payment signature.");
 
+  return loadPaidTagOrder(orderId, paymentId, creds);
+};
+
+/** Reads an order and its payment from Razorpay and checks they are a fully paid sticker order. */
+export const loadPaidTagOrder = async (orderId: string, paymentId: string, creds: Creds): Promise<VerifiedTagOrder> => {
   const [order, payment] = await Promise.all([
     fetchRazorpay(`orders/${encodeURIComponent(orderId)}`, creds),
     fetchRazorpay(`payments/${encodeURIComponent(paymentId)}`, creds),
   ]);
 
   const notes = order.notes || {};
+  if (notes.product !== "smart-tag-order") throw new NotATagOrder("This payment isn't for a Smart Parking Sticker.");
   const delivery: "digital" | "physical" = notes.deliveryType === "physical" ? "physical" : "digital";
   const quantity = Number(notes.quantity);
 
   const valid =
-    notes.product === "smart-tag-order" &&
     Number.isInteger(quantity) &&
     quantity >= 1 &&
     quantity <= MAX_QUANTITY &&

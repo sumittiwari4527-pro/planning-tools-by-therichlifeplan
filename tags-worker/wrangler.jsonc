@@ -6,11 +6,19 @@
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
 
-  // Uncomment after richlifetools.com is on Cloudflare DNS (see README, step 4).
-  // "routes": [{ "pattern": "tag.richlifetools.com", "custom_domain": true }],
+  // Cloudflare creates both addresses (DNS and HTTPS) on the first deploy.
+  "routes": [
+    { "pattern": "tag.richlifetools.com", "custom_domain": true },
+    { "pattern": "account.richlifetools.com", "custom_domain": true }
+  ],
+  "workers_dev": false,
+  "preview_urls": false,
 
   "vars": {
-    "SITE_ORIGIN": "https://www.richlifetools.com"
+    "SITE_ORIGIN": "https://www.richlifetools.com",
+    // Printed inside every QR code. Never change this once stickers are out.
+    "TAG_ORIGIN": "https://tag.richlifetools.com",
+    "ACCOUNT_ORIGIN": "https://account.richlifetools.com"
   },
 
   "d1_databases": [
@@ -21,7 +29,24 @@
       "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
     }
-  ]
+  ],
+
+  // Used only by `npm run dev`: no real domains, so tag.localhost and account.localhost work.
+  // Addresses and secrets come from .dev.vars.
+  "env": {
+    "local": {
+      "routes": [],
+      "vars": {},
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "richlifetools-tags",
+          "database_id": "local",
+          "migrations_dir": "migrations"
+        }
+      ]
+    }
+  }
   // Secrets (set with `npx wrangler secret put NAME`, never commit them):
-  // GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, TAG_LINK_SECRET
+  // GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET, TAG_LINK_SECRET
 }

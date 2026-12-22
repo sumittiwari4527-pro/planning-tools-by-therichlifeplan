@@ -16,12 +16,13 @@ import {
 } from "./auth";
 import { createDb, SCAN_ACTIONS, type Db, type ScanAction, type Tag, type TagDetails, type User } from "./db";
 import type { Env } from "./env";
-import { checkPaymentSignature, verifyTagOrderPayment } from "./razorpay";
+import { checkPaymentSignature, loadPaidTagOrder, NotATagOrder, verifyTagOrderPayment, type VerifiedTagOrder } from "./razorpay";
 import {
   activationToken,
   cleanEmail,
   cleanPhone,
   cleanText,
+  hmacSha256Hex,
   TAG_ID_PATTERN,
   TAG_ID_REGEX,
   timingSafeEqualStr,
@@ -42,13 +43,42 @@ type Ctx = Context<Env>;
 
 const app = new Hono<Env>();
 const db = (c: Ctx): Db => createDb(c.env.DB);
-const origin = (c: Ctx) => new URL(c.req.url).origin;
 const loginRedirect = (c: Ctx) => {
   const url = new URL(c.req.url);
   return c.redirect(`/login?next=${encodeURIComponent(url.pathname + url.search)}`);
 };
 
-app.use("*", secureHeaders({ referrerPolicy: "no-referrer" }));
+// "same-origin" keeps private links out of other sites' logs, while letting browsers send the
+// Origin header on our own forms (with "no-referrer" they send "null", which older phones need).
+app.use("*", secureHeaders({ referrerPolicy: "same-origin" }));
+
+/**
+ * One worker, two addresses:
+ * - TAG_ORIGIN: only what a scanned QR needs (scan page, demo) plus the APIs
+ * - ACCOUNT_ORIGIN: sign-in, activation, transfers and the dashboard
+ * A page opened on the wrong address is sent to the right one.
+ */
+const SCAN_PATH = new RegExp(`^/(${TAG_ID_PATTERN}|demo)$`);
+app.use("*", async (c, next) => {
+  const url = new URL(c.req.url);
+  const tagHost = new URL(c.env.TAG_ORIGIN).host;
+  const accountHost = new URL(c.env.ACCOUNT_ORIGIN).host;
+  if (tagHost === accountHost || url.pathname.startsWith("/api/")) return next();
+  const isScan = SCAN_PATH.test(url.pathname);
+
+  if (url.host === tagHost) {
+    if (isScan) return next();
+    if (url.pathname === "/") return c.redirect(`${c.env.SITE_ORIGIN}/products/smart-parking-sticker`);
+    return c.req.method === "GET" ? c.redirect(`${c.env.ACCOUNT_ORIGIN}${url.pathname}${url.search}`) : c.notFound();
+  }
+  if (url.host === accountHost) {
+    if (isScan) return c.redirect(`${c.env.TAG_ORIGIN}${url.pathname}`);
+    if (url.pathname === "/") return c.redirect("/dashboard");
+    return next();
+  }
+  return c.notFound();
+});
+
 // Form posts must come from this site. The JSON API below has its own CORS rules.
 app.use("/dashboard/*", csrf());
 app.use("/activate/*", csrf());
@@ -56,7 +86,7 @@ app.use("/transfer/*", csrf());
 app.use("/logout", csrf());
 app.use("/dev/*", csrf());
 
-app.get("/", (c) => c.redirect(`${c.env.SITE_ORIGIN}/products/smart-parking-sticker`));
+app.get("/", (c) => c.redirect("/dashboard"));
 
 // ------------------------------------------------------------------ public scan page
 
@@ -87,7 +117,7 @@ app.get(`/:id{${TAG_ID_PATTERN}}`, async (c) => {
   if (!tag) {
     return c.html(messagePage("Sticker not found", "This QR code isn't linked to a Smart Parking Sticker."), 404);
   }
-  if (tag.status === "unactivated") return c.html(notActivatedPage(tag.id));
+  if (tag.status === "unactivated") return c.html(notActivatedPage(tag.id, c.env.ACCOUNT_ORIGIN));
   if (tag.status !== "active") {
     return c.html(
       messagePage("This sticker is turned off", "The owner has turned off this sticker, so no contact details are shown."),
@@ -118,11 +148,81 @@ app.post("/api/events", async (c) => {
 // ------------------------------------------------------------------ paid order → stickers (called by richlifetools.com)
 
 const activateUrl = async (c: Ctx, tag: Tag) =>
-  `${origin(c)}/activate/${tag.id}?t=${await activationToken(c.env.TAG_LINK_SECRET, tag.id, tag.token_version)}`;
+  `${c.env.ACCOUNT_ORIGIN}/activate/${tag.id}?t=${await activationToken(c.env.TAG_LINK_SECRET, tag.id, tag.token_version)}`;
 
-app.use("/api/orders/*", (c, next) =>
-  cors({ origin: c.env.SITE_ORIGIN, allowMethods: ["POST"], allowHeaders: ["Content-Type"], maxAge: 86400 })(c, next)
-);
+const allowSite = (c: Ctx, next: () => Promise<void>) => {
+  const allowed = [c.env.SITE_ORIGIN, ...(c.env.EXTRA_SITE_ORIGINS ?? "").split(",").map((o) => o.trim()).filter(Boolean)];
+  return cors({ origin: allowed, allowMethods: ["GET", "POST"], allowHeaders: ["Content-Type"], maxAge: 86400 })(c, next);
+};
+app.use("/api/orders/*", allowSite);
+app.use("/api/health", allowSite);
+
+// The website checks this before taking a payment, so nobody pays while stickers can't be created.
+app.get("/api/health", async (c) => {
+  c.header("Cache-Control", "no-store");
+  try {
+    await db(c).ping();
+    return c.json({ ok: true });
+  } catch (error) {
+    console.error("Health check failed", error);
+    return c.json({ ok: false }, 503);
+  }
+});
+
+const razorpayCreds = (c: Ctx) => ({
+  keyId: c.env.RAZORPAY_KEY_ID,
+  keySecret: c.env.RAZORPAY_KEY_SECRET,
+  // Local testing only: point at a fake Razorpay. Ignored unless the request is to localhost.
+  apiBase: devLoginAllowed(c) ? c.env.RAZORPAY_API_BASE : undefined,
+});
+
+/** Saves a paid order and its stickers. Safe to call more than once for the same order. */
+const saveOrder = (c: Ctx, verified: VerifiedTagOrder) =>
+  db(c).createOrder(
+    {
+      id: verified.orderId,
+      payment_id: verified.paymentId,
+      delivery: verified.delivery,
+      theme: verified.theme,
+      quantity: verified.quantity,
+      amount: verified.amount,
+      buyer_phone: verified.buyerPhone,
+      // 6+ stickers: whoever gets each sticker scans it and sets it up, no links needed.
+      open_activation: verified.quantity >= 6 ? 1 : 0,
+    },
+    verified.emails,
+    // Digital orders get their stickers now. Printed orders are posted from stock.
+    verified.delivery === "digital" ? verified.quantity : 0
+  );
+
+// Razorpay calls this after every payment, so an order is saved even if the buyer closes the
+// tab before the order page loads. A 5xx answer makes Razorpay try again later.
+app.post("/api/razorpay/webhook", async (c) => {
+  const raw = await c.req.text();
+  const signature = c.req.header("X-Razorpay-Signature") ?? "";
+  if (!c.env.RAZORPAY_WEBHOOK_SECRET) return c.json({ error: "Webhook isn't configured." }, 503);
+  if (!timingSafeEqualStr(await hmacSha256Hex(c.env.RAZORPAY_WEBHOOK_SECRET, raw), signature.toLowerCase())) {
+    return c.json({ error: "Invalid signature." }, 401);
+  }
+  let event: any;
+  try {
+    event = JSON.parse(raw);
+  } catch {
+    return c.json({ error: "Invalid request." }, 400);
+  }
+  const payment = event?.payload?.payment?.entity;
+  if (!["payment.captured", "order.paid"].includes(event?.event) || !payment?.id || !payment?.order_id) {
+    return c.json({ ignored: true });
+  }
+  try {
+    await saveOrder(c, await loadPaidTagOrder(String(payment.order_id), String(payment.id), razorpayCreds(c)));
+    return c.json({ ok: true });
+  } catch (error) {
+    if (error instanceof NotATagOrder) return c.json({ ignored: true }); // playbook, MoneyFlow, …
+    console.error("Webhook order failed", payment.order_id, error);
+    return c.json({ error: "Couldn't save this order yet." }, 500);
+  }
+});
 
 app.post("/api/orders/register", async (c) => {
   let body: Record<string, unknown>;
@@ -139,30 +239,9 @@ app.post("/api/orders/register", async (c) => {
         paymentId: String(body.razorpay_payment_id ?? ""),
         signature: String(body.razorpay_signature ?? ""),
       },
-      {
-        keyId: c.env.RAZORPAY_KEY_ID,
-        keySecret: c.env.RAZORPAY_KEY_SECRET,
-        // Local testing only: point at a fake Razorpay. Ignored unless the request is to localhost.
-        apiBase: devLoginAllowed(c) ? c.env.RAZORPAY_API_BASE : undefined,
-      }
+      razorpayCreds(c)
     );
-
-    const { order, tags } = await db(c).createOrder(
-      {
-        id: verified.orderId,
-        payment_id: verified.paymentId,
-        delivery: verified.delivery,
-        theme: verified.theme,
-        quantity: verified.quantity,
-        amount: verified.amount,
-        buyer_phone: verified.buyerPhone,
-        // 6+ stickers: whoever gets each sticker scans it and sets it up, no links needed.
-        open_activation: verified.quantity >= 6 ? 1 : 0,
-      },
-      verified.emails,
-      // Digital orders get their stickers now. Printed orders are posted from stock.
-      verified.delivery === "digital" ? verified.quantity : 0
-    );
+    const { order, tags } = await saveOrder(c, verified);
 
     return c.json({
       orderId: order.id,
@@ -170,12 +249,12 @@ app.post("/api/orders/register", async (c) => {
       quantity: order.quantity,
       theme: order.theme,
       openActivation: !!order.open_activation,
-      dashboardUrl: `${origin(c)}/dashboard`,
+      dashboardUrl: `${c.env.ACCOUNT_ORIGIN}/dashboard`,
       stickers: await Promise.all(
         tags.map(async (t) => ({
           id: t.id,
           status: t.status,
-          scanUrl: `${origin(c)}/${t.id}`,
+          scanUrl: `${c.env.TAG_ORIGIN}/${t.id}`,
           // Only handed out while the sticker is still waiting to be activated.
           activateUrl: t.status === "unactivated" ? await activateUrl(c, t) : null,
         }))
@@ -217,7 +296,7 @@ app.post("/api/orders/setup", async (c) => {
   const { details, errors } = readDetails(asForm);
   if (errors.length) return c.json({ error: errors.join(" ") }, 400);
   if (!(await d.activateTag(tag.id, null, details))) return c.json({ error: "This sticker was set up a moment ago." }, 409);
-  return c.json({ ok: true, scanUrl: `${origin(c)}/${tag.id}` });
+  return c.json({ ok: true, scanUrl: `${c.env.TAG_ORIGIN}/${tag.id}` });
 });
 
 // ------------------------------------------------------------------ sign in / out
@@ -406,7 +485,8 @@ app.get("/dashboard", async (c) => {
     d.pendingTagsForEmail(user.email),
     d.ordersForEmail(user.email),
   ]);
-  const bulkOrders = orders.filter((o) => o.quantity >= 6);
+  const bulkOrders = orders.filter((o) => o.delivery === "digital" && o.quantity >= 6);
+  const printedOrders = orders.filter((o) => o.delivery === "physical");
   const bulkIds = new Set(bulkOrders.map((o) => o.id));
   // Small orders list each sticker; bulk orders get a summary with all links in one place.
   const pending = await Promise.all(
@@ -415,12 +495,21 @@ app.get("/dashboard", async (c) => {
   const bulk = await Promise.all(
     bulkOrders.map(async (order) => ({
       order,
+      tagIds: (await d.orderTags(order.id)).map((t) => t.id),
       links: await Promise.all(
         pendingTags.filter((t) => t.order_id === order.id).map(async (t) => activateUrl(c, t))
       ),
     }))
   );
-  return c.html(dashboardPage(user, tags, pending, bulk, c.env.SITE_ORIGIN));
+  return c.html(dashboardPage(
+      user,
+      tags,
+      pending,
+      bulk,
+      printedOrders,
+      c.env.SITE_ORIGIN,
+      "cancelled" in c.req.query() ? "Links cancelled. Links you already sent no longer work. Share again to send a new one." : undefined
+    ));
 });
 
 app.post("/dashboard/orders/:orderId/access", async (c) => {
@@ -431,6 +520,24 @@ app.post("/dashboard/orders/:orderId/access", async (c) => {
   const f = await c.req.parseBody();
   await db(c).setOpenActivation(orderId, f.open === "1");
   return c.redirect("/dashboard");
+});
+
+app.post("/dashboard/orders/:orderId/cancel-links", async (c) => {
+  const user = await currentUser(c, db(c));
+  if (!user) return loginRedirect(c);
+  const orderId = c.req.param("orderId");
+  if (!(await db(c).isOrderEmail(orderId, user.email))) return c.html(messagePage("Not found", "This order isn't yours."), 404);
+  await db(c).cancelOrderLinks(orderId);
+  return c.redirect("/dashboard?cancelled=1");
+});
+
+app.post(`/dashboard/pending/:id{${TAG_ID_PATTERN}}/cancel-links`, async (c) => {
+  const user = await currentUser(c, db(c));
+  if (!user) return loginRedirect(c);
+  if (!(await db(c).cancelPendingLinks(c.req.param("id"), user.email))) {
+    return c.html(messagePage("Not found", "This sticker isn't waiting to be set up in your orders.", { href: "/dashboard", label: "My stickers" }), 404);
+  }
+  return c.redirect("/dashboard?cancelled=1");
 });
 
 const ownedTag = async (c: Ctx) => {
@@ -447,11 +554,11 @@ const renderEdit = async (c: Ctx, flash?: { kind: "ok" | "err"; text: string }, 
   if (tag.status === "unactivated") return c.redirect(`/activate/${tag.id}`);
   const transferUrl =
     "transfer" in c.req.query()
-      ? `${origin(c)}/transfer/${tag.id}?t=${await transferToken(c.env.TAG_LINK_SECRET, tag.id, tag.token_version)}`
+      ? `${c.env.ACCOUNT_ORIGIN}/transfer/${tag.id}?t=${await transferToken(c.env.TAG_LINK_SECRET, tag.id, tag.token_version)}`
       : undefined;
   const summary = await db(c).scanSummary(tag.id, Date.now() - 30 * 86_400_000);
   return c.html(
-    editPage(user, { ...tag, ...(values ?? {}) }, { publicUrl: `${origin(c)}/${tag.id}`, siteOrigin: c.env.SITE_ORIGIN, summary, flash, transferUrl }),
+    editPage(user, { ...tag, ...(values ?? {}) }, { publicUrl: `${c.env.TAG_ORIGIN}/${tag.id}`, siteOrigin: c.env.SITE_ORIGIN, summary, flash, transferUrl }),
     status
   );
 };
@@ -537,7 +644,7 @@ app.post(`/transfer/:id{${TAG_ID_PATTERN}}`, async (c) => {
 app.get(`/dashboard/:id{${TAG_ID_PATTERN}}/qr.svg`, async (c) => {
   const { user, tag } = await ownedTag(c);
   if (!user || !tag) return c.notFound();
-  const svg = await QRCode.toString(`${origin(c)}/${tag.id}`, { type: "svg", errorCorrectionLevel: "M", margin: 2 });
+  const svg = await QRCode.toString(`${c.env.TAG_ORIGIN}/${tag.id}`, { type: "svg", errorCorrectionLevel: "M", margin: 2 });
   return c.body(svg, 200, {
     "Content-Type": "image/svg+xml",
     "Content-Disposition": `attachment; filename="smart-parking-qr-${tag.id}.svg"`,

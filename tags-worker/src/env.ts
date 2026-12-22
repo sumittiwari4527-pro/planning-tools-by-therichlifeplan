@@ -2,10 +2,18 @@ export type Bindings = {
   DB: D1Database;
   /** Main website, e.g. https://www.richlifetools.com (allowed to call the order API). */
   SITE_ORIGIN: string;
+  /** Public address inside every QR code, e.g. https://tag.richlifetools.com. Never change it once stickers are printed. */
+  TAG_ORIGIN: string;
+  /** Sign-in and dashboard for all products, e.g. https://account.richlifetools.com. */
+  ACCOUNT_ORIGIN: string;
+  /** Optional comma-separated extra sites allowed to call the order API (for example one Vercel preview URL). */
+  EXTRA_SITE_ORIGINS?: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
   RAZORPAY_KEY_ID: string;
   RAZORPAY_KEY_SECRET: string;
+  /** Secret typed into the Razorpay webhook settings. */
+  RAZORPAY_WEBHOOK_SECRET: string;
   /** Long random secret used to sign "activate this sticker" share links. */
   TAG_LINK_SECRET: string;
   /** "true" only in .dev.vars. Ignored unless the request is to localhost. */

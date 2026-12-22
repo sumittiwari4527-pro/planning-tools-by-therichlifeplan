@@ -10,6 +10,7 @@ import {
   TAG_UNIT_PRICE,
   buildStickerForUrl,
   tagDemoUrl,
+  tagServiceReady,
 } from "./tags";
 import { PARKING_ORDER_SUCCESS_ROUTE } from "../../utils/routes";
 import { trackMetaEvent, trackMetaPurchase } from "../../utils/metaPixel";
@@ -108,6 +109,9 @@ export function ParkingTagCheckout({ onBack }: { onBack: () => void }) {
     trackMetaEvent("InitiateCheckout", { value: total, currency: "INR", content_name: "Smart Car Parking Sticker", content_type: "product" });
 
     try {
+      if (!(await tagServiceReady())) {
+        throw new Error("We can't create stickers right now, so we haven't started the payment. Please try again in a few minutes.");
+      }
       const response = await fetch("/api/razorpay/tag-create-order", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },

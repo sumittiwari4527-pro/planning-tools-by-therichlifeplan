@@ -194,12 +194,41 @@ export const createDb = (db: D1Database) => ({
         `SELECT orders.*, COUNT(tags.id) AS total, SUM(tags.status != 'unactivated') AS set_up
          FROM orders JOIN order_emails ON order_emails.order_id = orders.id
          LEFT JOIN tags ON tags.order_id = orders.id
-         WHERE order_emails.email = ? AND orders.delivery = 'digital'
+         WHERE order_emails.email = ?
          GROUP BY orders.id ORDER BY orders.created_at DESC`
       )
       .bind(email.toLowerCase())
       .all<OrderSummary>();
     return results;
+  },
+
+  /** Quick check that the database is reachable and its tables exist. */
+  async ping() {
+    await db.prepare("SELECT id FROM orders LIMIT 1").first();
+  },
+
+  /** Lets the buyer cancel links shared for a sticker nobody has set up yet. */
+  async cancelPendingLinks(tagId: string, buyerEmail: string) {
+    const result = await db
+      .prepare(
+        `UPDATE tags SET token_version = token_version + 1, updated_at = ?
+         WHERE id = ? AND status = 'unactivated' AND owner_id IS NULL
+           AND order_id IN (SELECT order_id FROM order_emails WHERE email = ?)`
+      )
+      .bind(now(), tagId, buyerEmail.toLowerCase())
+      .run();
+    return result.meta.changes === 1;
+  },
+
+  /** Same, for every sticker in an order that nobody has set up yet. */
+  async cancelOrderLinks(orderId: string) {
+    await db
+      .prepare(
+        `UPDATE tags SET token_version = token_version + 1, updated_at = ?
+         WHERE order_id = ? AND status = 'unactivated' AND owner_id IS NULL`
+      )
+      .bind(now(), orderId)
+      .run();
   },
 
   async setOpenActivation(orderId: string, open: boolean) {

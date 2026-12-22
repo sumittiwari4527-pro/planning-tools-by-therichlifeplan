@@ -60,7 +60,7 @@ writeFileSync(sqlFile, sql);
 
 // Save to the database first. If an ID already exists the whole file fails, nothing is half-written,
 // and you can simply run the command again.
-execFileSync("npx", ["wrangler", "d1", "execute", "richlifetools-tags", args.remote ? "--remote" : "--local", `--file=${sqlFile}`, "--yes"], {
+execFileSync("npx", ["wrangler", "d1", "execute", "richlifetools-tags", ...(args.remote ? ["--remote", "--env="] : ["--local", "--env", "local"]), `--file=${sqlFile}`, "--yes"], {
   stdio: "inherit",
 });
 

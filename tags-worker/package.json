@@ -2,11 +2,11 @@
   "name": "richlifetools-tags",
   "version": "1.0.0",
   "scripts": {
-    "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "dev": "wrangler dev --env local",
+    "deploy": "wrangler deploy --env=\"\"",
     "typecheck": "tsc",
-    "db:migrate:local": "wrangler d1 migrations apply richlifetools-tags --local",
-    "db:migrate:remote": "wrangler d1 migrations apply richlifetools-tags --remote",
+    "db:migrate:local": "wrangler d1 migrations apply richlifetools-tags --local --env local",
+    "db:migrate:remote": "wrangler d1 migrations apply richlifetools-tags --remote --env=\"\"",
     "batch": "node scripts/create-batch.mjs"
   },
   "dependencies": {
