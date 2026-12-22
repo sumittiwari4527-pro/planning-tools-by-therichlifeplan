@@ -95,6 +95,12 @@ export const tagScanUrl = (tagId: string) => `${TAGS_BASE_URL}/${tagId}`;
 export const tagDemoUrl = () => `${TAGS_BASE_URL}/demo`;
 export const tagDashboardUrl = () => `${TAGS_BASE_URL}/dashboard`;
 
+/** Customer sign-in and dashboard. tag.example.com → account.example.com. */
+export const accountUrl = () => `${TAGS_BASE_URL.replace("//tag.", "//account.")}/dashboard`;
+
+/** Set by the account site at sign-in. Only picks the button label, never grants access. */
+export const looksSignedIn = () => /(?:^|;\s*)rlt_signed_in=1/.test(document.cookie);
+
 /** Builds the full sticker artwork with a QR pointing at a short tag URL. */
 export const buildStickerForUrl = async (url: string, theme: ParkingTheme) => {
   const qr = await QRCode.toDataURL(url, {

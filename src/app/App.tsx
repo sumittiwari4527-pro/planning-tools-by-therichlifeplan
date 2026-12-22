@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from "react";
-import { Menu, X, Flame, Target, TrendingUp, Hash, ChevronRight, ArrowRight, ShoppingBag, FileSearch, Youtube, Instagram } from "lucide-react";
+import { Menu, X, Flame, Target, TrendingUp, Hash, ChevronRight, ArrowRight, ShoppingBag, FileSearch, Youtube, Instagram, User } from "lucide-react";
 import { Link, useLocation, useNavigate as useRouterNavigate } from "react-router";
 
 // ─── Constants & Types ───────────────────────────────────────────
@@ -21,7 +21,7 @@ import { ParkingOrderSuccessPage } from "./features/parking/ParkingOrderSuccessP
 import { ParkingScanPage } from "./features/parking/ParkingScanPage";
 import { ParkingStickerDownloadPage } from "./features/parking/ParkingStickerDownloadPage";
 import { ParkingTagCheckout } from "./features/parking/ParkingTagCheckout";
-import { tagsEnabled, tagDashboardUrl } from "./features/parking/tags";
+import { tagsEnabled, tagDashboardUrl, accountUrl, looksSignedIn } from "./features/parking/tags";
 import { MoneyFlowCheckout } from "./features/products/MoneyFlowCheckout";
 import { getProductBySlug, products } from "./data/products/products";
 import { ProductCard } from "./features/products/components/ProductCard";
@@ -90,6 +90,9 @@ export default function App() {
   const [currency, setCurrency] = useState<CurrencyCode>("USD");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [selectedTool, setSelectedTool] = useState<string>(() => toolIdByPath.get(path) || "fire");
+
+  // Customer accounts live on their own address. Hidden while the tag service is off.
+  const accountLabel = looksSignedIn() ? "My account" : "Sign in";
 
   const navigate = (newPage: Page, tool?: ToolId) => {
     const route = newPage === "home" ? "/" : newPage === "tools" ? (tool ? pathForTool(tool) : "/tools") : newPage === "products" ? PRODUCTS_ROUTE : newPage === "contact" ? "/contact" : newPage === "privacy" ? "/privacy" : newPage === "terms" ? "/terms" : newPage === "refund" ? "/refund-policy" : "/blog";
@@ -280,9 +283,17 @@ export default function App() {
                   }`}>{label}</button>
               ))}
             </div>
-            <button className="md:hidden text-[#0f1523] p-1" onClick={() => setMobileMenuOpen(!mobileMenuOpen)}>
-              {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
-            </button>
+            <div className="flex items-center gap-2">
+              {tagsEnabled() && (
+                <a href={accountUrl()}
+                  className="inline-flex items-center gap-2 whitespace-nowrap min-h-10 px-3 sm:px-4 rounded-xl border border-[#d8deea] bg-white text-sm font-semibold text-[#0f1523] hover:border-indigo-300 hover:bg-[#eef0fd] transition-colors">
+                  <User size={16} aria-hidden="true" className="hidden min-[380px]:block" /> {accountLabel}
+                </a>
+              )}
+              <button className="md:hidden text-[#0f1523] w-10 h-10 flex items-center justify-center" aria-label={mobileMenuOpen ? "Close menu" : "Open menu"} aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen(!mobileMenuOpen)}>
+                {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
+              </button>
+            </div>
           </div>
         </div>
         {mobileMenuOpen && (
@@ -409,6 +420,30 @@ export default function App() {
                 );
               })()}
             </section>
+
+            {/* CUSTOMER ACCOUNT */}
+            {tagsEnabled() && (
+              <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-24">
+                <div className="bg-white border border-[#e4e8f0] rounded-3xl shadow-sm p-6 sm:p-10 flex flex-col lg:flex-row lg:items-center gap-6 lg:gap-10">
+                  <div className="flex-1">
+                    <h2 className="text-2xl sm:text-3xl font-bold text-[#0f1523] mb-2" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>
+                      Already have a Smart Parking Sticker?
+                    </h2>
+                    <p className="text-[#5d6b89] leading-relaxed max-w-2xl">
+                      Sign in with Google to change your phone or vehicle number, turn on WhatsApp or an emergency contact, and see how often it's scanned.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-3">
+                    <a href={accountUrl()} className="bg-[#4f46e5] text-white px-6 py-3.5 rounded-2xl font-semibold text-sm hover:bg-[#4338ca] transition-colors inline-flex items-center gap-2">
+                      <User size={16} aria-hidden="true" /> {accountLabel}
+                    </a>
+                    <button onClick={() => routerNavigate(productPath("smart-parking-sticker"))} className="bg-white text-[#0f1523] border border-[#e4e8f0] px-6 py-3.5 rounded-2xl font-semibold text-sm hover:border-indigo-200 hover:bg-[#f8f9fb] transition-colors cursor-pointer">
+                      Get a sticker
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
 
             <section className="bg-[#4f46e5] mx-4 sm:mx-8 lg:mx-16 rounded-3xl mb-24 px-8 py-10">
               <div className="grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
@@ -622,6 +657,7 @@ export default function App() {
                 {label}
               </button>
             ))}
+            {tagsEnabled() && <a href={accountUrl()} className="text-[#c4cad9] hover:text-white transition-colors">{accountLabel}</a>}
           </div>
           <div className="flex justify-center items-center gap-5 flex-wrap mb-8">
             <a
@@ -650,7 +686,7 @@ export default function App() {
             <Link to="/terms" className="text-[#c4cad9] hover:text-white transition-colors">Terms of Service</Link>
             <Link to="/refund-policy" className="text-[#c4cad9] hover:text-white transition-colors">Refund Policy</Link>
           </div>
-          <p className="text-[#6b7a99] text-xs">© 2024 {SITE_NAME}. No ads. No sign-up.</p>
+          <p className="text-[#6b7a99] text-xs">© {new Date().getFullYear()} {SITE_NAME}. Free tools, no sign-up needed.</p>
         </div>
       </footer>
     </div>
