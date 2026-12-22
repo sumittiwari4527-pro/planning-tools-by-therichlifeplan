@@ -13,7 +13,7 @@ export const TAGS_BASE_URL = String(import.meta.env.VITE_TAGS_BASE_URL || "")
 export const tagsEnabled = () => TAGS_BASE_URL.length > 0;
 
 /** Price per sticker in rupees. Must match api/razorpay/tag-create-order.ts. */
-export const TAG_UNIT_PRICE = { digital: 199, physical: 399 } as const;
+export const TAG_UNIT_PRICE = { digital: 99, physical: 399 } as const;
 export const TAG_MAX_QUANTITY = 50;
 
 /** Session key holding the Razorpay proof between checkout and the order page. */

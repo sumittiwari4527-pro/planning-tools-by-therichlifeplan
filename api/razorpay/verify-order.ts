@@ -65,7 +65,7 @@ export default async function handler(req: any, res: any) {
 
     const notes = order.notes || {};
     const physicalOrder = notes.deliveryType === "physical";
-    // Digital is ₹199 (create-order.ts). ₹99 is still accepted so buyers who paid the old price can get their sticker.
+    // Digital is ₹99 (create-order.ts). ₹199 is still accepted for orders placed at that price.
     const allowedAmounts = physicalOrder ? [39900] : [9900, 19900];
     const expectedAmount = allowedAmounts.includes(order.amount) ? order.amount : -1;
     const capturedPayment = Array.isArray(payments?.items) ? payments.items.find((payment: any) => payment.order_id === orderId && payment.id === paymentId && payment.amount === expectedAmount && payment.currency === "INR" && payment.status === "captured") : null;

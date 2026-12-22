@@ -105,7 +105,7 @@ export const products: Product[] = [
     shortDescription: "A personalized QR sticker that lets people contact you when your car needs attention.",
     category: "Productivity",
     type: "printable",
-    price: 199,
+    price: 99,
     currency: "INR",
     coverLabel: "SMART\nPARKING STICKER",
     coverAccent: "#00b968",

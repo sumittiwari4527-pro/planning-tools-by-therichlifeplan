@@ -101,7 +101,7 @@ export const trackMetaPurchase = (orderId: string) => {
   trackMetaEvent(
     "Purchase",
     {
-      value: 199,
+      value: 99,
       currency: "INR",
       content_name: "Smart Car Parking Sticker",
       content_type: "product",
