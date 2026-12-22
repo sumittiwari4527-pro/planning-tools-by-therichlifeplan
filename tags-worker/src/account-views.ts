@@ -196,7 +196,7 @@ export type PendingTag = { tag: Tag; activateUrl: string };
 export type BulkOrder = { order: OrderSummary; links: string[]; tagIds: string[] };
 
 const stickerPageUrl = (siteOrigin: string, ids: string[], theme: string) =>
-  `${siteOrigin}/parking/sticker?tag=${ids.join(",")}&theme=${theme || "dark"}`;
+  `${siteOrigin}/parking/sticker?tag=${ids.join(",")}&theme=${theme || "lime"}`;
 
 const stickerCard = (t: Tag, siteOrigin: string) => {
   if (t.status === "unactivated") {

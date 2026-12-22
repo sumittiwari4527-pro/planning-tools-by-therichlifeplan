@@ -7,25 +7,30 @@
 //   --count     how many stickers (1-1000)                         required
 //   --name      batch name you'll recognise later                    required
 //   --channel   where they'll be sold: website, amazon, shop, society…   default: website
-//   --theme     dark | light | physical                              default: physical
+//   --theme     lime | white | green | bike                          default: lime
 //   --remote    write to the live database (default is your local test database)
 //   --base-url  link printed in the QR                               default: https://tag.richlifetools.com
 //   --out       folder for the print files                           default: ./batches
 //
-// Output in <out>/<batch-id>/: stickers.csv, qr/<id>.svg, print-sheet.html
+// Output in <out>/<batch-id>/:
+//   print-shop.pdf   one finished sticker per page, exact size, 3 mm bleed, CMYK. Send this to a print shop.
+//   print-A4.pdf     the same stickers on A4 pages, for a test on your own printer
+//   stickers.csv     sticker IDs and links
 import { execFileSync } from "node:child_process";
 import { randomInt } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import * as PDFLib from "pdf-lib";
 import QRCode from "qrcode";
+import { stickersPdf } from "../../src/app/features/parking/stickerArt.mjs";
 
 const { values: args } = parseArgs({
   options: {
     count: { type: "string" },
     name: { type: "string" },
     channel: { type: "string", default: "website" },
-    theme: { type: "string", default: "physical" },
+    theme: { type: "string", default: "lime" },
     remote: { type: "boolean", default: false },
     "base-url": { type: "string", default: "https://tag.richlifetools.com" },
     out: { type: "string", default: "./batches" },
@@ -35,7 +40,8 @@ const { values: args } = parseArgs({
 const count = Number(args.count);
 if (!Number.isInteger(count) || count < 1 || count > 1000) throw new Error("--count must be a whole number from 1 to 1000");
 if (!args.name?.trim()) throw new Error("--name is required");
-if (!["dark", "light", "physical"].includes(args.theme)) throw new Error("--theme must be dark, light or physical");
+const art = JSON.parse(readFileSync(new URL("../../src/app/features/parking/stickerDesigns.json", import.meta.url), "utf8"));
+if (!Object.keys(art.designs).includes(args.theme)) throw new Error(`--theme must be one of: ${Object.keys(art.designs).join(", ")}`);
 const baseUrl = args["base-url"].replace(/\/+$/, "");
 
 const ALPHABET = "23456789abcdefghjkmnpqrstuvwxyz"; // same as src/util.ts
@@ -54,7 +60,7 @@ const sql = [
 ].join("\n");
 
 const dir = join(args.out, batchId);
-mkdirSync(join(dir, "qr"), { recursive: true });
+mkdirSync(dir, { recursive: true });
 const sqlFile = join(dir, "batch.sql");
 writeFileSync(sqlFile, sql);
 
@@ -64,28 +70,12 @@ execFileSync("npx", ["wrangler", "d1", "execute", "richlifetools-tags", ...(args
   stdio: "inherit",
 });
 
-const rows = ["sticker_id,scan_url"];
-const cells = [];
-for (const id of ids) {
-  const url = `${baseUrl}/${id}`;
-  rows.push(`${id},${url}`);
-  const svg = await QRCode.toString(url, { type: "svg", errorCorrectionLevel: "H", margin: 2 });
-  writeFileSync(join(dir, "qr", `${id}.svg`), svg);
-  cells.push(`<div class="cell">${svg}<div class="t">SCAN TO CONTACT OWNER</div><div class="id">${id}</div></div>`);
-}
-writeFileSync(join(dir, "stickers.csv"), rows.join("\n") + "\n");
-writeFileSync(
-  join(dir, "print-sheet.html"),
-  `<!doctype html><meta charset="utf-8"><title>${args.name} – ${batchId}</title>
-<style>@page{size:A4;margin:10mm}body{font-family:Arial,sans-serif;margin:0}
-.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6mm}
-.cell{border:1px dashed #bbb;border-radius:4mm;padding:3mm;text-align:center;break-inside:avoid}
-.cell svg{width:100%;height:auto}.t{font-weight:800;font-size:9pt;margin-top:1mm}.id{font-family:monospace;font-size:8pt;color:#555}
-h1{font-size:12pt}</style>
-<h1>${args.name} · ${batchId} · ${count} stickers · Activate before sticking: scan, sign in with Google, add vehicle details.</h1>
-<div class="grid">${cells.join("")}</div>`
-);
+const stickers = [...ids].map((id) => ({ id, url: `${baseUrl}/${id}` }));
+writeFileSync(join(dir, "stickers.csv"), ["sticker_id,scan_url", ...stickers.map((s) => `${s.id},${s.url}`)].join("\n") + "\n");
+writeFileSync(join(dir, "print-shop.pdf"), await stickersPdf({ QRCode, PDFLib }, art, stickers, args.theme, "shop"));
+writeFileSync(join(dir, "print-A4.pdf"), await stickersPdf({ QRCode, PDFLib }, art, stickers, args.theme, "home"));
 
-console.log(`\nBatch ${batchId}: ${count} stickers (${args.remote ? "LIVE" : "local test"} database)`);
-console.log(`Files: ${dir}/stickers.csv, ${dir}/qr/, ${dir}/print-sheet.html`);
-console.log("Give stickers.csv to your printer for variable-data QR printing, or print print-sheet.html for a small test run.");
+const { w, h } = art.designs[args.theme].mm;
+console.log(`\nBatch ${batchId}: ${count} ${args.theme} stickers (${args.remote ? "LIVE" : "local test"} database)`);
+console.log(`Files in ${dir}: print-shop.pdf, print-A4.pdf, stickers.csv`);
+console.log(`Send print-shop.pdf to your printer: ${w} x ${h} mm, 3 mm bleed, waterproof vinyl. Every page has a different QR.`);

@@ -1,52 +1,60 @@
 import { useEffect, useMemo, useState } from "react";
 import { Download, Printer, Settings2 } from "lucide-react";
-import type { ParkingTheme } from "./parking";
-import { buildStickerForUrl, printStickers, tagDashboardUrl, tagScanUrl, tagsEnabled, TAG_MAX_QUANTITY } from "./tags";
+import {
+  buildStickerForUrl,
+  downloadStickersPdf,
+  isStickerTheme,
+  isTicketDesign,
+  stickerLabel,
+  tagDashboardUrl,
+  tagScanUrl,
+  tagsEnabled,
+  TAG_DESIGNS,
+  TAG_MAX_QUANTITY,
+  type StickerTheme,
+} from "./tags";
 
 const TAG_ID = /^[2-9a-hjkmnp-z]{8}$/;
-const THEMES: ParkingTheme[] = ["dark", "light", "physical"];
-const THEME_LABELS: Record<ParkingTheme, string> = { dark: "Dark", light: "Light", physical: "Print" };
-
-/** Download page linked from the dashboard. One sticker: ?tag=k7x9m2qa&theme=dark. A whole order: ?tag=id1,id2,… */
+/** Download page linked from the dashboard. One sticker: ?tag=k7x9m2qa&theme=lime. A whole order: ?tag=id1,id2,… */
 export function ParkingStickerDownloadPage() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
   const tagIds = useMemo(() => [...new Set((params.get("tag") || "").toLowerCase().split(",").filter(Boolean))], [params]);
   const tagId = tagIds[0] || "";
-  const initialTheme = THEMES.includes(params.get("theme") as ParkingTheme) ? (params.get("theme") as ParkingTheme) : "dark";
-  const [theme, setTheme] = useState<ParkingTheme>(initialTheme);
-  const [images, setImages] = useState<string[]>([]);
-  const stickerUrl = images[0] || "";
+  const [ordered] = useState<StickerTheme>(() => {
+    const wanted = params.get("theme") || "";
+    return isStickerTheme(wanted) ? wanted : "lime";
+  });
+  // Someone with an older design can keep it or switch to a new one. The QR stays the same.
+  const themes: StickerTheme[] = [...(isTicketDesign(ordered) ? [] : [ordered]), ...TAG_DESIGNS.map((d) => d.theme)];
+  const [theme, setTheme] = useState<StickerTheme>(ordered);
+  const [preview, setPreview] = useState("");
+  const [saving, setSaving] = useState<"" | "home" | "shop">("");
   const [error, setError] = useState("");
   const valid = tagsEnabled() && tagIds.length > 0 && tagIds.length <= TAG_MAX_QUANTITY && tagIds.every((id) => TAG_ID.test(id));
 
   useEffect(() => {
     if (!valid) return;
     let active = true;
-    setImages([]);
-    Promise.all(tagIds.map((id) => buildStickerForUrl(tagScanUrl(id), theme)))
-      .then((urls) => active && setImages(urls))
+    setPreview("");
+    buildStickerForUrl(tagScanUrl(tagId), theme)
+      .then((url) => active && setPreview(url))
       .catch(() => active && setError("We couldn't build the sticker. Please refresh the page."));
     return () => {
       active = false;
     };
-  }, [tagIds, theme, valid]);
+  }, [tagId, theme, valid]);
 
-  const printAll = () => {
-    if (!printStickers(tagIds.map((id, i) => ({ id, src: images[i] })), "Smart Parking Stickers")) {
-      setError("Your browser blocked the print window. Allow pop-ups for this site and try again.");
+  const download = async (mode: "home" | "shop") => {
+    setSaving(mode);
+    setError("");
+    try {
+      await downloadStickersPdf(tagIds.map((id) => ({ id, url: tagScanUrl(id) })), theme, mode);
+    } catch (pdfError) {
+      console.error("Couldn't build the PDF", pdfError);
+      setError("We couldn't make the PDF. Please try again.");
+    } finally {
+      setSaving("");
     }
-  };
-
-  const download = async () => {
-    const blob = await (await fetch(stickerUrl)).blob();
-    const href = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = href;
-    link.download = `richlifetools-smart-parking-${tagId}-${theme}.svg`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(href), 1000);
   };
 
   return (
@@ -65,43 +73,57 @@ export function ParkingStickerDownloadPage() {
               {tagIds.length > 1 ? "Each sticker has its own QR. This is the first one." : <>Sticker ID <b className="text-[#0f1523]">{tagId}</b>.</>} The QR never changes, so you can update your details in the dashboard without reprinting.
             </p>
 
-            <div className="mt-6 inline-flex rounded-2xl border border-[#dbe2ec] p-1">
-              {THEMES.map((t) => (
+            <div className="mt-6 inline-flex max-w-full flex-wrap justify-center rounded-2xl border border-[#dbe2ec] p-1">
+              {themes.map((t) => (
                 <button
                   key={t}
                   type="button"
                   onClick={() => setTheme(t)}
                   className={`rounded-xl px-4 py-2 text-sm font-semibold ${theme === t ? "bg-[#071421] text-white" : "text-[#45516a]"}`}
                 >
-                  {THEME_LABELS[t]}
+                  {stickerLabel(t)}
                 </button>
               ))}
             </div>
 
             <div className="mt-6 rounded-2xl bg-[#f6f8fb] p-4">
-              {stickerUrl ? (
-                <img src={stickerUrl} alt="Your Smart Parking Sticker" className="mx-auto w-full max-w-lg" />
+              {preview ? (
+                <img src={preview} alt="Your Smart Parking Sticker" className={`mx-auto w-full ${theme === "bike" ? "max-w-[240px]" : "max-w-lg"}`} />
               ) : (
                 <div className="py-16 text-sm text-[#6b7a99]">{error || "Preparing your sticker…"}</div>
               )}
             </div>
 
             <div className="mt-6 flex flex-wrap justify-center gap-3">
-              {error && stickerUrl && <p className="w-full text-sm text-red-700">{error}</p>}
+              {error && preview && <p className="w-full text-sm text-red-700">{error}</p>}
               <button
                 type="button"
-                disabled={!stickerUrl}
-                onClick={tagIds.length > 1 ? printAll : download}
-                className="inline-flex items-center gap-2 rounded-2xl bg-[#071421] px-6 py-3.5 text-sm font-bold text-white disabled:opacity-50"
+                disabled={!preview || !!saving}
+                onClick={() => download("home")}
+                className="inline-flex items-center gap-2 rounded-2xl bg-[#071421] px-6 py-3.5 text-sm font-bold text-white disabled:opacity-50 cursor-pointer"
               >
-                {tagIds.length > 1 ? <><Printer size={17} /> Print all {tagIds.length} / Save as PDF</> : <><Download size={17} /> Download SVG</>}
+                <Printer size={17} /> {saving === "home" ? "Making PDF…" : tagIds.length > 1 ? `Print all ${tagIds.length} at home (A4 PDF)` : "Print at home (A4 PDF)"}
               </button>
+              {isTicketDesign(theme) && (
+                <button
+                  type="button"
+                  disabled={!preview || !!saving}
+                  onClick={() => download("shop")}
+                  className="inline-flex items-center gap-2 rounded-2xl border border-[#dbe2ec] px-6 py-3.5 text-sm font-semibold text-[#33405a] disabled:opacity-50 cursor-pointer"
+                >
+                  <Download size={17} /> {saving === "shop" ? "Making PDF…" : "File for a print shop"}
+                </button>
+              )}
               <a
                 href={tagDashboardUrl()}
                 className="inline-flex items-center gap-2 rounded-2xl border border-[#dbe2ec] px-6 py-3.5 text-sm font-semibold text-[#33405a]"
               >
                 <Settings2 size={16} /> Back to dashboard
               </a>
+            </div>
+            <div className="mx-auto mt-6 grid max-w-lg gap-2 rounded-2xl bg-[#f6f8fb] p-4 text-left text-sm leading-6 text-[#45516a]">
+              <p><b>At home:</b> choose 100% or "Actual size" in the print window, not "Fit to page". On plain paper, tape the sticker inside your windscreen facing out.</p>
+              {isTicketDesign(theme) && <p><b>At a print shop:</b> the file is exact size ({TAG_DESIGNS.find((d) => d.theme === theme)?.size}) with 3 mm extra for cutting. Ask for waterproof vinyl.</p>}
             </div>
           </>
         )}

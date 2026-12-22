@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeft, Check, FileText, ShieldCheck, Sparkles, ArrowRight, Phone, QrCode, MessageCircle, CarFront, Clock3, Eye } from "lucide-react";
 import type { Product } from "./types";
 import lightTemplateUrl from "../parking/assets/parking-template-light.svg?url";
@@ -8,7 +8,7 @@ import physicalTemplateUrl from "../parking/assets/parking-template-physical.svg
 import option2CarUrl from "./assets/option2-car-hero.webp?url";
 import moneyFlowPreviewUrl from "./assets/moneyflow-dashboard-preview.svg?url";
 import { trackMetaEvent } from "../../utils/metaPixel";
-import { tagsEnabled } from "../parking/tags";
+import { TAG_DESIGNS, buildStickerForUrl, tagDemoUrl, tagsEnabled } from "../parking/tags";
 
 // With the ID-based tag service switched on, people buy first and add their details when they activate.
 const TAGS = tagsEnabled();
@@ -27,10 +27,10 @@ const parkingDetails = {
     "A personalized QR parking sticker that gives someone a simple way to contact you without printing your phone number directly on the sticker.",
   highlights: [
     TAGS ? "Your own QR linked to details you can change anytime" : "Personalized QR code linked to your contact details",
-    TAGS ? "Dark, Light and Clean designs, as a download or a printed sticker" : "Dark, Light and Clean designs plus a physical sticker option",
+    TAGS ? "Four ticket-style designs for cars and bikes, as a download or a printed sticker" : "Dark, Light and Clean designs plus a physical sticker option",
     TAGS ? "One-tap call, WhatsApp and emergency contact from the scan page" : "One-tap call and email from the contact page",
     TAGS ? "Buy for yourself, family or a whole society, in any quantity" : "Free 24-hour personalized preview before purchase",
-    "Downloadable SVG ready for printing",
+    TAGS ? "Print-ready PDF at exact size, for home printers and print shops" : "Downloadable SVG ready for printing",
     "No app required for the person scanning",
   ],
 };
@@ -87,6 +87,18 @@ export function ProductDetailPage({
   onAlreadyPurchased?: () => void;
 }) {
   const isParking = product.slug === "smart-parking-sticker";
+  const [ticketDesigns, setTicketDesigns] = useState<{ src: string; label: string }[]>(() => TAG_DESIGNS.map((d) => ({ src: "", label: d.label })));
+
+  useEffect(() => {
+    if (!isParking || !TAGS) return;
+    let active = true;
+    Promise.all(TAG_DESIGNS.map(async (d) => ({ src: await buildStickerForUrl(tagDemoUrl(), d.theme), label: d.label })))
+      .then((designs) => active && setTicketDesigns(designs))
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isParking]);
 
   useEffect(() => {
     if (!isParking) return;
@@ -224,15 +236,15 @@ export function ProductDetailPage({
                   Create your sticker <ArrowRight size={15} />
                 </button>
               </div>
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {[
+              <div className={`grid gap-4 sm:grid-cols-2 ${TAGS ? "" : "lg:grid-cols-3"}`}>
+                {(TAGS ? ticketDesigns : [
                   { src: darkTemplateUrl, label: "Dark Design" },
                   { src: lightTemplateUrl, label: "Light Design" },
                   { src: physicalTemplateUrl, label: "Clean Design" },
-                ].map((item) => (
+                ]).map((item) => (
                   <div key={item.label} className="overflow-hidden rounded-3xl border border-[#dfe7e3] bg-white p-3 shadow-sm">
-                    <div className="overflow-hidden rounded-2xl bg-slate-100">
-                      <img src={item.src} alt={"Smart Parking Sticker — " + item.label} className="block h-auto w-full object-contain" />
+                    <div className={TAGS ? "flex aspect-[5/3] items-center justify-center rounded-2xl bg-[#eef1f5] p-4" : "overflow-hidden rounded-2xl bg-slate-100"}>
+                      {item.src && <img src={item.src} alt={"Smart Parking Sticker — " + item.label} className={TAGS ? "max-h-full max-w-full" : "block h-auto w-full object-contain"} />}
                     </div>
                     <div className="px-2 pb-1 pt-3 text-sm font-semibold text-[#33405a]">{item.label}</div>
                   </div>

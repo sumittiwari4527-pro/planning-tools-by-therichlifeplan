@@ -1,6 +1,7 @@
 import QRCode from "qrcode";
 import { svgToDataUrl, type ParkingTheme } from "./parking";
 import { buildParkingTemplateSvg } from "./parkingTemplates";
+import type { StickerArt } from "./stickerArt.mjs";
 
 /**
  * Base URL of the ID-based tag service (tags-worker), e.g. https://tag.richlifetools.com.
@@ -34,7 +35,7 @@ export type RegisteredTagOrder = {
   orderId: string;
   delivery: "digital" | "physical";
   quantity: number;
-  theme: ParkingTheme;
+  theme: StickerTheme;
   openActivation: boolean;
   dashboardUrl: string;
   stickers: { id: string; status: string; scanUrl: string; activateUrl: string | null }[];
@@ -101,8 +102,35 @@ export const accountUrl = () => `${TAGS_BASE_URL.replace("//tag.", "//account.")
 /** Set by the account site at sign-in. Only picks the button label, never grants access. */
 export const looksSignedIn = () => /(?:^|;\s*)rlt_signed_in=1/.test(document.cookie);
 
-/** Builds the full sticker artwork with a QR pointing at a short tag URL. */
-export const buildStickerForUrl = async (url: string, theme: ParkingTheme) => {
+/** Ticket designs offered today. Artwork lives in stickerDesigns.json. */
+export const TAG_DESIGNS = [
+  { theme: "lime", label: "Lime", note: "Easiest to spot", size: "9.5 × 5.7 cm" },
+  { theme: "white", label: "White", note: "Uses least ink", size: "9.5 × 5.7 cm" },
+  { theme: "green", label: "Green", note: "Friendly tone", size: "9.5 × 5.7 cm" },
+  { theme: "bike", label: "Bike", note: "For two-wheelers", size: "4.5 × 6.3 cm" },
+] as const;
+
+export type TagDesignTheme = (typeof TAG_DESIGNS)[number]["theme"];
+/** Stickers sold before the ticket designs keep their original artwork. */
+export type StickerTheme = TagDesignTheme | ParkingTheme;
+
+const OLD_LABELS: Record<ParkingTheme, string> = { dark: "Dark", light: "Light", physical: "Clean" };
+export const isTicketDesign = (theme: string): theme is TagDesignTheme => TAG_DESIGNS.some((d) => d.theme === theme);
+export const isStickerTheme = (theme: string): theme is StickerTheme => isTicketDesign(theme) || theme in OLD_LABELS;
+export const stickerLabel = (theme: StickerTheme) => TAG_DESIGNS.find((d) => d.theme === theme)?.label ?? OLD_LABELS[theme as ParkingTheme];
+
+// Loaded only when a sticker is shown or downloaded.
+const loadArt = async () => {
+  const [draw, { default: art }] = await Promise.all([import("./stickerArt.mjs"), import("./stickerDesigns.json")]);
+  return { draw, art: art as StickerArt };
+};
+
+/** Sticker picture (vector) with a QR pointing at a short tag URL. */
+export const buildStickerForUrl = async (url: string, theme: StickerTheme) => {
+  if (isTicketDesign(theme)) {
+    const { draw, art } = await loadArt();
+    return svgToDataUrl(draw.stickerSvg(QRCode, art, theme, url));
+  }
   const qr = await QRCode.toDataURL(url, {
     errorCorrectionLevel: "H",
     margin: 2,
@@ -112,36 +140,50 @@ export const buildStickerForUrl = async (url: string, theme: ParkingTheme) => {
   return svgToDataUrl(await buildParkingTemplateSvg({ theme, qrDataUrl: qr }));
 };
 
-export const downloadDataUrl = async (dataUrl: string, filename: string) => {
-  const blob = await (await fetch(dataUrl)).blob();
-  const href = URL.createObjectURL(blob);
+/** Older designs are pictures, so their PDF holds one picture per sticker at its real size. */
+const oldDesignPdf = async (urls: string[], theme: ParkingTheme) => {
+  const { PDFDocument } = await import("pdf-lib");
+  const doc = await PDFDocument.create();
+  const mm = 72 / 25.4;
+  const [w, h, perRow, perPage] = theme === "physical" ? [75, 75, 2, 6] : [95, 63.33, 2, 8];
+  let page = doc.addPage([210 * mm, 297 * mm]);
+  for (const [i, url] of urls.entries()) {
+    if (i && i % perPage === 0) page = doc.addPage([210 * mm, 297 * mm]);
+    const image = new Image();
+    image.src = await buildStickerForUrl(url, theme);
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    canvas.getContext("2d")!.drawImage(image, 0, 0);
+    const jpeg = await doc.embedJpg(canvas.toDataURL("image/jpeg", 0.95));
+    const k = i % perPage;
+    const left = (210 - perRow * w - 4) / 2 + (k % perRow) * (w + 4);
+    const top = 8 + Math.floor(k / perRow) * (h + 4);
+    page.drawImage(jpeg, { x: left * mm, y: (297 - top - h) * mm, width: w * mm, height: h * mm });
+  }
+  return doc.save();
+};
+
+/**
+ * Downloads a print-ready PDF.
+ * "home": A4 pages at actual size. "shop": one sticker per page, exact size, 3 mm bleed, CMYK (ticket designs only).
+ */
+export const downloadStickersPdf = async (stickers: { id: string; url: string }[], theme: StickerTheme, mode: "home" | "shop") => {
+  let bytes: Uint8Array;
+  if (isTicketDesign(theme)) {
+    const [{ draw, art }, PDFLib] = await Promise.all([loadArt(), import("pdf-lib")]);
+    bytes = await draw.stickersPdf({ QRCode, PDFLib }, art, stickers, theme, mode);
+  } else {
+    bytes = await oldDesignPdf(stickers.map((s) => s.url), theme);
+  }
+  const href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/pdf" }));
   const link = document.createElement("a");
   link.href = href;
-  link.download = filename;
+  const name = stickers.length > 1 ? `${stickers.length}-stickers` : stickers[0].id;
+  link.download = `smart-parking-${name}-${stickerLabel(theme).toLowerCase()}-${mode === "shop" ? "print-shop" : "A4"}.pdf`;
   document.body.appendChild(link);
   link.click();
   link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(href), 1000);
-};
-
-/** Opens a print-ready page (2 stickers per row on A4). In the print dialog, choose "Save as PDF" to keep a file. */
-export const printStickers = (images: { id: string; src: string }[], title: string) => {
-  const win = window.open("", "_blank");
-  if (!win) return false;
-  const cells = images
-    .map((i) => `<figure><img src="${i.src}" alt="Sticker ${i.id}"><figcaption>${i.id}</figcaption></figure>`)
-    .join("");
-  win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${title}</title><style>
-    @page { size: A4; margin: 10mm; }
-    body { margin: 0; font-family: Arial, sans-serif; }
-    p { font-size: 11pt; margin: 0 0 6mm; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; }
-    figure { margin: 0; break-inside: avoid; text-align: center; }
-    img { width: 100%; height: auto; display: block; }
-    figcaption { font: 8pt monospace; color: #666; margin-top: 1mm; }
-    @media print { p { display: none; } }
-  </style></head><body><p>Use your browser's print dialog. Choose "Save as PDF" to keep a file, or print directly.</p><div class="grid">${cells}</div>
-  <script>window.onload = function () { setTimeout(function () { window.print(); }, 300); };<\/script></body></html>`);
-  win.document.close();
-  return true;
+  window.setTimeout(() => URL.revokeObjectURL(href), 10000);
 };

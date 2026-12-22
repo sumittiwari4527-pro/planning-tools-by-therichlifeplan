@@ -26,7 +26,7 @@ export default async function handler(req: any, res: any) {
     const body = req.body || {};
     const delivery: "digital" | "physical" = body.deliveryType === "physical" ? "physical" : "digital";
     const quantity = Number(body.quantity);
-    const theme = ["dark", "light", "physical"].includes(body.theme) ? body.theme : "dark";
+    const theme = ["lime", "white", "green", "bike"].includes(body.theme) ? body.theme : "lime";
     const email = String(body.email || "").trim();
     const phone = String(body.phone || "").trim().replace(/[\s()-]/g, "");
 
