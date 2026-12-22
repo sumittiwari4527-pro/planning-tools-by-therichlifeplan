@@ -149,7 +149,7 @@ export function ParkingTagCheckout({ onBack }: { onBack: () => void }) {
           // The order page sends this proof to the tag service, which re-checks it with Razorpay.
           sessionStorage.setItem(TAG_ORDER_PROOF_KEY, JSON.stringify(proof));
           sessionStorage.setItem(TAG_ORDER_CONTACT_KEY, JSON.stringify({ phone: fullPhone }));
-          trackMetaPurchase(proof.razorpay_payment_id || proof.razorpay_order_id);
+          trackMetaPurchase(proof.razorpay_payment_id || proof.razorpay_order_id, total);
           notifySupport(proof.razorpay_order_id, proof.razorpay_payment_id);
           navigate(`${PARKING_ORDER_SUCCESS_ROUTE}?tag_order=${encodeURIComponent(proof.razorpay_order_id)}`, { replace: true });
         },

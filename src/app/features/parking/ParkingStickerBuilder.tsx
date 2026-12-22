@@ -596,7 +596,7 @@ export function ParkingStickerBuilder({ onBack, activationMode = false }: { onBa
           });
 
           setError("");
-          trackMetaPurchase(String(orderId));
+          trackMetaPurchase(String(orderId), 99); // Lemon Squeezy sells the digital sticker only
           setFinalOrderId(String(orderId));
           setPaymentComplete(true);
           window.setTimeout(() => window.LemonSqueezy?.Url.Close(), 150);
@@ -764,7 +764,7 @@ export function ParkingStickerBuilder({ onBack, activationMode = false }: { onBa
               throw new Error(verifyResult?.error || "We couldn't verify the Razorpay payment.");
             }
 
-            trackMetaPurchase(String(verifyResult.paymentId || verifyResult.orderId));
+            trackMetaPurchase(String(verifyResult.paymentId || verifyResult.orderId), price);
             await sendRazorpayPaymentNotification(verifyResult);
 
             routerNavigate(

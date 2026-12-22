@@ -88,7 +88,8 @@ export const trackMetaEvent = (
   }
 };
 
-export const trackMetaPurchase = (orderId: string) => {
+/** `value` is the full amount paid, in rupees. */
+export const trackMetaPurchase = (orderId: string, value: number) => {
   if (typeof window === "undefined" || !orderId.trim()) return;
 
   const key = `richlifetools_meta_purchase_${orderId}`;
@@ -101,7 +102,7 @@ export const trackMetaPurchase = (orderId: string) => {
   trackMetaEvent(
     "Purchase",
     {
-      value: 99,
+      value,
       currency: "INR",
       content_name: "Smart Car Parking Sticker",
       content_type: "product",
