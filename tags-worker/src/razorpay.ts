@@ -1,7 +1,7 @@
 import { cleanEmail, cleanPhone, hmacSha256Hex, timingSafeEqualStr } from "./util";
 
 /** Price per sticker in paise. Must match api/razorpay/tag-create-order.ts on the website. */
-export const UNIT_PRICE = { digital: 9900, physical: 39900 } as const;
+export const UNIT_PRICE = { digital: 19900, physical: 39900 } as const;
 export const MAX_QUANTITY = 50;
 
 export type VerifiedTagOrder = {

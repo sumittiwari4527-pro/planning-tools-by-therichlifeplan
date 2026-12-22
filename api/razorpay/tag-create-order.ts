@@ -2,7 +2,7 @@
 // The price is worked out here from the quantity, never taken from the browser.
 // Prices must match UNIT_PRICE in tags-worker/src/razorpay.ts.
 
-const UNIT_PRICE = { digital: 9900, physical: 39900 } as const;
+const UNIT_PRICE = { digital: 19900, physical: 39900 } as const;
 const MAX_QUANTITY = 50;
 
 const json = (res: any, status: number, body: unknown) => {
