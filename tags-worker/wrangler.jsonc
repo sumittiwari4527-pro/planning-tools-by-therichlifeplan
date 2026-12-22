@@ -26,7 +26,7 @@
       "binding": "DB",
       "database_name": "richlifetools-tags",
       // Replace with the ID printed by: npx wrangler d1 create richlifetools-tags
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "5f82bed3-3675-47d9-b284-887fbaf4687d",
       "migrations_dir": "migrations"
     }
   ],
