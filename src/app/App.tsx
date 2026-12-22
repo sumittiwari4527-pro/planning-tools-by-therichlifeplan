@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { Menu, X, Flame, Target, TrendingUp, Hash, ChevronRight, ArrowRight, ShoppingBag, FileSearch, Youtube, Instagram } from "lucide-react";
-import { useLocation, useNavigate as useRouterNavigate } from "react-router";
+import { Link, useLocation, useNavigate as useRouterNavigate } from "react-router";
 
 // ─── Constants & Types ───────────────────────────────────────────
 import { SITE_NAME, CurrencyCode, CURRENCY_OPTIONS } from "./utils/constants";
@@ -646,9 +646,9 @@ export default function App() {
             </a>
           </div>
           <div className="flex justify-center gap-6 flex-wrap mb-8 text-sm">
-            <button onClick={() => navigate("privacy")} className="text-[#c4cad9] hover:text-white transition-colors cursor-pointer">Privacy Policy</button>
-            <button onClick={() => navigate("terms")} className="text-[#c4cad9] hover:text-white transition-colors cursor-pointer">Terms of Service</button>
-            <button onClick={() => navigate("refund")} className="text-[#c4cad9] hover:text-white transition-colors cursor-pointer">Refund Policy</button>
+            <Link to="/privacy" className="text-[#c4cad9] hover:text-white transition-colors">Privacy Policy</Link>
+            <Link to="/terms" className="text-[#c4cad9] hover:text-white transition-colors">Terms of Service</Link>
+            <Link to="/refund-policy" className="text-[#c4cad9] hover:text-white transition-colors">Refund Policy</Link>
           </div>
           <p className="text-[#6b7a99] text-xs">© 2024 {SITE_NAME}. No ads. No sign-up.</p>
         </div>

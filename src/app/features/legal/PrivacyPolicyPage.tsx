@@ -12,7 +12,7 @@ export function PrivacyPolicyPage() {
           <h1 className="text-4xl sm:text-5xl font-bold tracking-tight mb-4" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>
             Privacy Policy
           </h1>
-          <p className="text-[#c4cad9]">Last updated: 6 October 2026</p>
+          <p className="text-[#c4cad9]">Last updated: 22 December 2026</p>
         </div>
       </section>
 
@@ -41,7 +41,9 @@ export function PrivacyPolicyPage() {
             <p>Depending on how you use the site, we may process:</p>
             <ul>
               <li><strong>Contact information:</strong> name, email address, phone number, and the contents of messages you send us.</li>
-              <li><strong>Smart Parking Sticker information:</strong> name, phone number, email address if supplied, vehicle identifier/registration information, sticker style, delivery selection, and order-related identifiers.</li>
+              <li><strong>Smart Parking Sticker information:</strong> name, phone number, email address if supplied, vehicle identifier/registration information, WhatsApp number and emergency contact name and number if you add them, sticker style, delivery selection, and order-related identifiers.</li>
+              <li><strong>Account information:</strong> if you sign in with Google, your name, email address, and Google account identifier. We do not receive your Google password and do not access your Gmail, contacts, or files.</li>
+              <li><strong>Sticker scan activity:</strong> the time a sticker page was opened and which contact button was used. We do not store the IP address, location, or device details of the person who scanned in this scan log.</li>
               <li><strong>Transaction information:</strong> order number, payment status, payment identifier, product purchased, currency, and related transaction metadata. We do not intentionally collect or store your full card number or banking credentials.</li>
               <li><strong>Technical information:</strong> information that may be automatically provided by your browser, hosting provider, security services, or third-party payment/form providers, such as IP address, device/browser information, timestamps, and request information.</li>
               <li><strong>Calculator inputs:</strong> information you enter into our calculators may be processed in your browser to generate results. Unless a feature specifically states otherwise, we do not require you to create an account or submit calculator inputs to us.</li>
@@ -71,7 +73,9 @@ export function PrivacyPolicyPage() {
 
           <section>
             <h2>7. Smart Parking Sticker and QR data</h2>
-            <p>The Smart Parking Sticker can encode information such as your name, phone number, email address (if supplied), vehicle identifier, and sticker/order information. The QR payload is encrypted before the QR code is generated. However, you should treat the information encoded in a sticker as information that may be viewed by anyone who obtains or scans the sticker.</p>
+            <p><strong>Stickers managed from an account:</strong> the QR code contains only a random sticker ID. The details you enter are stored in our database and shown to people who scan the sticker, according to the contact options you turn on. You can edit them by signing in to your account.</p>
+            <p><strong>Earlier stickers:</strong> the QR code itself contains your name, phone number, email address (if supplied), vehicle identifier, and sticker/order information in encrypted form. These details cannot be changed after the sticker is created.</p>
+            <p>In both cases, treat sticker details as information that may be viewed by anyone who obtains or scans the sticker. If you add an emergency contact, please make sure that person agrees to their number being shown.</p>
             <p>We recommend including only information you are comfortable making available to a person who scans the sticker. We do not guarantee that encryption or any internet-connected service can never be compromised.</p>
           </section>
 
@@ -82,6 +86,8 @@ export function PrivacyPolicyPage() {
               <li><strong>Razorpay</strong> for payment processing and related transaction services;</li>
               <li><strong>Lemon Squeezy</strong> for checkout, payment processing, order management, and digital-product transactions where its checkout is used. Lemon Squeezy states that it acts as merchant of record for applicable purchases;</li>
               <li><strong>FormSubmit</strong> for transmitting contact and order-notification form submissions to our support email;</li>
+              <li><strong>Google</strong> for signing in to your account. We use your Google name and email only to identify you and keep your stickers in your account;</li>
+              <li><strong>Cloudflare</strong> for hosting the sticker pages, accounts, and their database;</li>
               <li>website hosting, content delivery, security, email, analytics, or other infrastructure providers we may use from time to time.</li>
             </ul>
             <p>These providers may process information under their own privacy policies and terms. We may also disclose information where required by law, court order, government authority, fraud investigation, or to establish or defend legal claims.</p>
@@ -94,7 +100,7 @@ export function PrivacyPolicyPage() {
 
           <section>
             <h2>10. Cookies and similar technologies</h2>
-            <p>RichLifeTools does not intentionally use advertising cookies or sell browsing profiles. The website and its third-party services may nevertheless use cookies, local/session storage, scripts, or similar technologies where necessary for functionality, security, payment checkout, preferences, or service operation. Third-party providers may set their own technologies when you interact with their services.</p>
+            <p>RichLifeTools does not intentionally use advertising cookies or sell browsing profiles. The website and its third-party services may nevertheless use cookies, local/session storage, scripts, or similar technologies where necessary for functionality, security, payment checkout, preferences, or service operation. Third-party providers may set their own technologies when you interact with their services. If you sign in, we set a cookie to keep you signed in.</p>
           </section>
 
           <section>
