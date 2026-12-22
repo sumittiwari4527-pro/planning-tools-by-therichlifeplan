@@ -9,6 +9,7 @@ import {
   currentUser,
   devLoginAllowed,
   endSession,
+  rememberSignedIn,
   finishGoogleLogin,
   safeNext,
   startGoogleLogin,
@@ -28,20 +29,17 @@ import {
   timingSafeEqualStr,
   transferToken,
 } from "./util";
-import {
-  acceptTransferPage,
-  activatePage,
-  dashboardPage,
-  editPage,
-  loginPage,
-  messagePage,
-  notActivatedPage,
-  scanPage,
-} from "./views";
+import { acceptTransferPage, accountMessagePage, activatePage, dashboardPage, editPage, loginPage } from "./account-views";
+import { messagePage as scanMessagePage, notActivatedPage, scanPage } from "./views";
 
 type Ctx = Context<Env>;
 
 const app = new Hono<Env>();
+/** Error and notice pages: the full account layout, except on a scanned sticker's own page. */
+const messagePage = (c: Ctx, title: string, text: string, cta?: { href: string; label: string }) =>
+  SCAN_PATH.test(new URL(c.req.url).pathname)
+    ? scanMessagePage(title, text)
+    : accountMessagePage(title, text, { siteOrigin: c.env.SITE_ORIGIN, cta });
 const db = (c: Ctx): Db => createDb(c.env.DB);
 const loginRedirect = (c: Ctx) => {
   const url = new URL(c.req.url);
@@ -115,12 +113,12 @@ app.get(`/:id{${TAG_ID_PATTERN}}`, async (c) => {
   const tag = await db(c).getTag(c.req.param("id"));
   c.header("Cache-Control", "no-store");
   if (!tag) {
-    return c.html(messagePage("Sticker not found", "This QR code isn't linked to a Smart Parking Sticker."), 404);
+    return c.html(messagePage(c, "Sticker not found", "This QR code isn't linked to a Smart Parking Sticker."), 404);
   }
   if (tag.status === "unactivated") return c.html(notActivatedPage(tag.id, c.env.ACCOUNT_ORIGIN));
   if (tag.status !== "active") {
     return c.html(
-      messagePage("This sticker is turned off", "The owner has turned off this sticker, so no contact details are shown."),
+      messagePage(c, "This sticker is turned off", "The owner has turned off this sticker, so no contact details are shown."),
       410
     );
   }
@@ -304,7 +302,7 @@ app.post("/api/orders/setup", async (c) => {
 app.get("/login", async (c) => {
   const next = safeNext(c.req.query("next"));
   if (await currentUser(c, db(c))) return c.redirect(next);
-  return c.html(loginPage(next, devLoginAllowed(c)));
+  return c.html(loginPage(next, devLoginAllowed(c), c.env.SITE_ORIGIN));
 });
 
 app.get("/login/google", (c) => startGoogleLogin(c));
@@ -314,7 +312,7 @@ app.get("/auth/google/callback", async (c) => {
     return c.redirect(await finishGoogleLogin(c, db(c)));
   } catch (error) {
     return c.html(
-      messagePage("Sign-in didn't work", error instanceof Error ? error.message : "Please try again.", {
+      messagePage(c, "Sign-in didn't work", error instanceof Error ? error.message : "Please try again.", {
         href: "/login",
         label: "Try again",
       }),
@@ -409,13 +407,14 @@ const blankDetails = (user: User): TagDetails => ({
 
 const activationGate = async (c: Ctx, user: User, token: string) => {
   const tag = await db(c).getTag(c.req.param("id") ?? "");
-  if (!tag) return { tag: null, page: c.html(messagePage("Sticker not found", "This link doesn't match a sticker."), 404) };
+  if (!tag) return { tag: null, page: c.html(messagePage(c, "Sticker not found", "This link doesn't match a sticker."), 404) };
   if (tag.owner_id === user.id && tag.status !== "unactivated") return { tag: null, page: c.redirect(`/dashboard/${tag.id}`) };
   if (tag.status !== "unactivated") {
     return {
       tag: null,
       page: c.html(
         messagePage(
+          c,
           "Already activated",
           "This sticker has already been set up by someone. If it's yours and you didn't activate it, contact support with your order number or a photo of the sticker.",
           { href: "/dashboard", label: "Go to my stickers" }
@@ -428,13 +427,14 @@ const activationGate = async (c: Ctx, user: User, token: string) => {
     if (tag.owner_id) {
       return {
         tag: null,
-        page: c.html(messagePage("This sticker belongs to someone else", "It was given to another account, and only they can set it up."), 403),
+        page: c.html(messagePage(c, "This sticker belongs to someone else", "It was given to another account, and only they can set it up."), 403),
       };
     }
     return {
       tag: null,
       page: c.html(
         messagePage(
+          c,
           "Only the buyer can activate this sticker",
           `This sticker was bought on our website. Ask the person who bought it for the activation link, or sign in with the email used for the order. You're signed in as ${user.email}.`,
           { href: "/dashboard", label: "Go to my stickers" }
@@ -452,7 +452,7 @@ app.get(`/activate/:id{${TAG_ID_PATTERN}}`, async (c) => {
   const token = c.req.query("t") ?? "";
   const { tag, page } = await activationGate(c, user, token);
   if (!tag) return page;
-  return c.html(activatePage(user, tag.id, blankDetails(user), { token }));
+  return c.html(activatePage(user, tag.id, blankDetails(user), { siteOrigin: c.env.SITE_ORIGIN, token }));
 });
 
 app.post(`/activate/:id{${TAG_ID_PATTERN}}`, async (c) => {
@@ -465,10 +465,10 @@ app.post(`/activate/:id{${TAG_ID_PATTERN}}`, async (c) => {
 
   const { details, errors } = readDetails(f);
   if (errors.length) {
-    return c.html(activatePage(user, tag.id, details, { token, flash: { kind: "err", text: errors.join(" ") } }), 400);
+    return c.html(activatePage(user, tag.id, details, { siteOrigin: c.env.SITE_ORIGIN, token, flash: { kind: "err", text: errors.join(" ") } }), 400);
   }
   if (!(await db(c).activateTag(tag.id, user.id, details))) {
-    return c.html(messagePage("Already activated", "Someone activated this sticker a moment ago."), 409);
+    return c.html(messagePage(c, "Already activated", "Someone activated this sticker a moment ago."), 409);
   }
   return c.redirect(`/dashboard/${tag.id}?activated=1`);
 });
@@ -478,6 +478,7 @@ app.post(`/activate/:id{${TAG_ID_PATTERN}}`, async (c) => {
 app.get("/dashboard", async (c) => {
   const user = await currentUser(c, db(c));
   if (!user) return loginRedirect(c);
+  rememberSignedIn(c);
   const d = db(c);
   await d.adoptOrderStickers(user.id, user.email);
   const [tags, pendingTags, orders] = await Promise.all([
@@ -516,7 +517,7 @@ app.post("/dashboard/orders/:orderId/access", async (c) => {
   const user = await currentUser(c, db(c));
   if (!user) return loginRedirect(c);
   const orderId = c.req.param("orderId");
-  if (!(await db(c).isOrderEmail(orderId, user.email))) return c.html(messagePage("Not found", "This order isn't yours."), 404);
+  if (!(await db(c).isOrderEmail(orderId, user.email))) return c.html(messagePage(c, "Not found", "This order isn't yours."), 404);
   const f = await c.req.parseBody();
   await db(c).setOpenActivation(orderId, f.open === "1");
   return c.redirect("/dashboard");
@@ -526,7 +527,7 @@ app.post("/dashboard/orders/:orderId/cancel-links", async (c) => {
   const user = await currentUser(c, db(c));
   if (!user) return loginRedirect(c);
   const orderId = c.req.param("orderId");
-  if (!(await db(c).isOrderEmail(orderId, user.email))) return c.html(messagePage("Not found", "This order isn't yours."), 404);
+  if (!(await db(c).isOrderEmail(orderId, user.email))) return c.html(messagePage(c, "Not found", "This order isn't yours."), 404);
   await db(c).cancelOrderLinks(orderId);
   return c.redirect("/dashboard?cancelled=1");
 });
@@ -535,7 +536,7 @@ app.post(`/dashboard/pending/:id{${TAG_ID_PATTERN}}/cancel-links`, async (c) => 
   const user = await currentUser(c, db(c));
   if (!user) return loginRedirect(c);
   if (!(await db(c).cancelPendingLinks(c.req.param("id"), user.email))) {
-    return c.html(messagePage("Not found", "This sticker isn't waiting to be set up in your orders.", { href: "/dashboard", label: "My stickers" }), 404);
+    return c.html(messagePage(c, "Not found", "This sticker isn't waiting to be set up in your orders.", { href: "/dashboard", label: "My stickers" }), 404);
   }
   return c.redirect("/dashboard?cancelled=1");
 });
@@ -550,7 +551,7 @@ const ownedTag = async (c: Ctx) => {
 const renderEdit = async (c: Ctx, flash?: { kind: "ok" | "err"; text: string }, status: 200 | 400 = 200, values?: TagDetails) => {
   const { user, tag } = await ownedTag(c);
   if (!user) return loginRedirect(c);
-  if (!tag) return c.html(messagePage("Not found", "This sticker isn't in your account.", { href: "/dashboard", label: "My stickers" }), 404);
+  if (!tag) return c.html(messagePage(c, "Not found", "This sticker isn't in your account.", { href: "/dashboard", label: "My stickers" }), 404);
   if (tag.status === "unactivated") return c.redirect(`/activate/${tag.id}`);
   const transferUrl =
     "transfer" in c.req.query()
@@ -605,7 +606,7 @@ app.post(`/dashboard/:id{${TAG_ID_PATTERN}}/cancel-links`, async (c) => {
 const transferGate = async (c: Ctx, user: User, token: string) => {
   const tag = await db(c).getTag(c.req.param("id") ?? "");
   const expired = c.html(
-    messagePage("This link has expired", "The owner may have cancelled it, or it was already used. Ask them for a new link."),
+    messagePage(c, "This link has expired", "The owner may have cancelled it, or it was already used. Ask them for a new link."),
     410
   );
   if (!tag || !tag.owner_id || !token) return { tag: null, page: expired };
@@ -614,7 +615,7 @@ const transferGate = async (c: Ctx, user: User, token: string) => {
   if (tag.owner_id === user.id) {
     return {
       tag: null,
-      page: c.html(messagePage("This is already your sticker", "Send this link to the person who should get the sticker.", { href: `/dashboard/${tag.id}`, label: "Back to sticker" })),
+      page: c.html(messagePage(c, "This is already your sticker", "Send this link to the person who should get the sticker.", { href: `/dashboard/${tag.id}`, label: "Back to sticker" })),
     };
   }
   return { tag, page: null };
@@ -626,7 +627,7 @@ app.get(`/transfer/:id{${TAG_ID_PATTERN}}`, async (c) => {
   const token = c.req.query("t") ?? "";
   const { tag, page } = await transferGate(c, user, token);
   if (!tag) return page;
-  return c.html(acceptTransferPage(user, tag.id, token));
+  return c.html(acceptTransferPage(user, tag.id, token, c.env.SITE_ORIGIN));
 });
 
 app.post(`/transfer/:id{${TAG_ID_PATTERN}}`, async (c) => {
@@ -636,7 +637,7 @@ app.post(`/transfer/:id{${TAG_ID_PATTERN}}`, async (c) => {
   const { tag, page } = await transferGate(c, user, token);
   if (!tag) return page;
   if (!(await db(c).transferTag(tag.id, tag.owner_id!, user.id, tag.token_version))) {
-    return c.html(messagePage("This link has expired", "Ask the owner for a new link."), 410);
+    return c.html(messagePage(c, "This link has expired", "Ask the owner for a new link."), 410);
   }
   return c.redirect(`/activate/${tag.id}`);
 });
@@ -651,12 +652,12 @@ app.get(`/dashboard/:id{${TAG_ID_PATTERN}}/qr.svg`, async (c) => {
   });
 });
 
-app.notFound((c) => c.html(messagePage("Page not found", "This page doesn't exist."), 404));
+app.notFound((c) => c.html(messagePage(c, "Page not found", "This page doesn't exist."), 404));
 
 app.onError((err, c) => {
   if (err instanceof HTTPException) return err.getResponse();
   console.error(err);
-  return c.html(messagePage("Something went wrong", "Please try again in a moment."), 500);
+  return c.html(messagePage(c, "Something went wrong", "Please try again in a moment."), 500);
 });
 
 export default app;
