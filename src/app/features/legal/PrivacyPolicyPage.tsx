@@ -12,7 +12,7 @@ export function PrivacyPolicyPage() {
           <h1 className="text-4xl sm:text-5xl font-bold tracking-tight mb-4" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>
             Privacy Policy
           </h1>
-          <p className="text-[#c4cad9]">Last updated: 22 December 2026</p>
+          <p className="text-[#c4cad9]">Last updated: 23 December 2026</p>
         </div>
       </section>
 
@@ -46,6 +46,7 @@ export function PrivacyPolicyPage() {
               <li><strong>Sticker scan activity:</strong> the time a sticker page was opened and which contact button was used. We do not store the IP address, location, or device details of the person who scanned in this scan log.</li>
               <li><strong>Transaction information:</strong> order number, payment status, payment identifier, product purchased, currency, and related transaction metadata. We do not intentionally collect or store your full card number or banking credentials.</li>
               <li><strong>Technical information:</strong> information that may be automatically provided by your browser, hosting provider, security services, or third-party payment/form providers, such as IP address, device/browser information, timestamps, and request information.</li>
+              <li><strong>Advertising measurement information:</strong> on our product and checkout pages, the Meta Pixel sends Meta information such as the pages visited, the product viewed, whether checkout was started or a purchase completed, the purchase value and order or payment reference, and your IP address and browser information.</li>
               <li><strong>Calculator inputs:</strong> information you enter into our calculators may be processed in your browser to generate results. Unless a feature specifically states otherwise, we do not require you to create an account or submit calculator inputs to us.</li>
             </ul>
           </section>
@@ -60,6 +61,7 @@ export function PrivacyPolicyPage() {
               <li>communicating about an order, support request, or service issue;</li>
               <li>preventing fraud, misuse, security incidents, and unauthorized transactions;</li>
               <li>maintaining, troubleshooting, and improving the website and services;</li>
+              <li>measuring how our advertising performs and showing relevant ads on Meta services such as Facebook and Instagram;</li>
               <li>complying with legal, tax, accounting, regulatory, and dispute-resolution obligations; and</li>
               <li>protecting our rights, users, property, and services.</li>
             </ul>
@@ -88,6 +90,7 @@ export function PrivacyPolicyPage() {
               <li><strong>FormSubmit</strong> for transmitting contact and order-notification form submissions to our support email;</li>
               <li><strong>Google</strong> for signing in to your account. We use your Google name and email only to identify you and keep your stickers in your account;</li>
               <li><strong>Cloudflare</strong> for hosting the sticker pages, accounts, and their database;</li>
+              <li><strong>Meta</strong> (Facebook and Instagram) for measuring and improving our advertising through the Meta Pixel. Meta may link this information to your Meta account and use it under its own privacy policy;</li>
               <li>website hosting, content delivery, security, email, analytics, or other infrastructure providers we may use from time to time.</li>
             </ul>
             <p>These providers may process information under their own privacy policies and terms. We may also disclose information where required by law, court order, government authority, fraud investigation, or to establish or defend legal claims.</p>
@@ -100,7 +103,9 @@ export function PrivacyPolicyPage() {
 
           <section>
             <h2>10. Cookies and similar technologies</h2>
-            <p>RichLifeTools does not intentionally use advertising cookies or sell browsing profiles. The website and its third-party services may nevertheless use cookies, local/session storage, scripts, or similar technologies where necessary for functionality, security, payment checkout, preferences, or service operation. Third-party providers may set their own technologies when you interact with their services. If you sign in, we set a cookie to keep you signed in.</p>
+            <p><strong>Advertising cookies:</strong> we use the Meta Pixel, which can set and read cookies to measure our ads and help show relevant ads on Meta services. It loads when you open our product or checkout pages, and may stay active while you continue browsing the site in the same visit. It is not used on our account pages or on the pages opened by scanning an account-managed sticker.</p>
+            <p><strong>Your choices:</strong> you can limit this by blocking third-party cookies or trackers in your browser, using a content blocker, or changing your ad preferences in your Facebook or Instagram settings. Our products still work if the Pixel is blocked.</p>
+            <p><strong>Other technologies:</strong> we do not sell browsing profiles. The website and its third-party services may also use cookies, local/session storage, scripts, or similar technologies where necessary for functionality, security, payment checkout, preferences, or service operation. Third-party providers may set their own technologies when you interact with their services. If you sign in, we set a cookie to keep you signed in.</p>
           </section>
 
           <section>
