@@ -12,7 +12,7 @@ export function TermsOfServicePage() {
           <h1 className="text-4xl sm:text-5xl font-bold tracking-tight mb-4" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>
             Terms of Service
           </h1>
-          <p className="text-[#c4cad9]">Last updated: 6 October 2026</p>
+          <p className="text-[#c4cad9]">Last updated: 23 December 2026</p>
         </div>
       </section>
 
@@ -30,7 +30,7 @@ export function TermsOfServicePage() {
 
           <section><h2>6. Digital products</h2><p>Digital products are licensed or sold for your personal or otherwise expressly permitted use. Unless a product listing or separate written licence says otherwise, you may not resell, redistribute, publicly share, commercially exploit, sublicense, or make the purchased files available to others.</p><p>We may update or discontinue products where reasonably necessary. If a purchased digital product is materially unavailable because of a technical problem on our side, our remedy may include restoring access, providing a replacement, or issuing a refund where appropriate.</p></section>
 
-          <section><h2>7. Smart Parking Sticker</h2><p>The Smart Parking Sticker is a convenience product that allows information supplied by you to be encoded into a QR code. You are responsible for ensuring that the name, phone number, email address, vehicle information, and other details you provide are accurate and that you have the right to use them.</p><p>You should not place sensitive information in the QR payload. Anyone who obtains the sticker may be able to scan it. The sticker is not an emergency, security, tracking, or guaranteed-contact service. We do not guarantee that a person who scans the sticker will contact you, that a device will scan it, or that the QR code will remain functional indefinitely.</p>
+          <section><h2>7. Smart Parking Sticker</h2><p>The Smart Parking Sticker is a convenience product that allows information supplied by you to be encoded into a QR code. You are responsible for ensuring that the name, phone number, email address, vehicle information, and other details you provide are accurate and that you have the right to use them.</p><p>You should not place sensitive information in the QR payload. Anyone who obtains the sticker may be able to scan it. The sticker is not an emergency, security, tracking, or guaranteed-contact service. We do not guarantee that a person who scans the sticker will contact you, that a device will scan it, or that the QR code will remain functional indefinitely.</p><p>Some stickers are given away free for a limited period. The length of the free period and the one-time price to continue are shown before you activate the sticker, and nothing is charged automatically. If you do not pay within 7 days after the free period ends, the Call, WhatsApp and Email options are paused until you pay. An emergency contact you have turned on stays available.</p>
 
           </section>
 

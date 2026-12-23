@@ -22,12 +22,22 @@ export type VerifiedTagOrder = {
 /** The payment will never match a sticker order, so retrying won't help. */
 export class NotATagOrder extends Error {}
 
+/** Razorpay answered, and doesn't know this order (for example it was made with old keys). */
+export class NotFoundAtRazorpay extends Error {}
+
 type Creds = { keyId: string; keySecret: string; apiBase?: string };
 
-const fetchRazorpay = async (path: string, { keyId, keySecret, apiBase }: Creds) => {
+const fetchRazorpay = async (path: string, { keyId, keySecret, apiBase }: Creds, body?: unknown) => {
   const res = await fetch(`${apiBase || "https://api.razorpay.com/v1"}/${path}`, {
-    headers: { Authorization: `Basic ${btoa(`${keyId}:${keySecret}`)}`, Accept: "application/json" },
+    method: body ? "POST" : "GET",
+    headers: {
+      Authorization: `Basic ${btoa(`${keyId}:${keySecret}`)}`,
+      Accept: "application/json",
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
   });
+  if (res.status === 400 || res.status === 404) throw new NotFoundAtRazorpay(`Razorpay request failed (${res.status}).`);
   if (!res.ok) throw new Error(`Razorpay request failed (${res.status}).`);
   return res.json<any>();
 };
@@ -107,4 +117,28 @@ export const checkPaymentSignature = async (
   if (!/^order_[A-Za-z0-9]+$/.test(proof.orderId) || !/^pay_[A-Za-z0-9]+$/.test(proof.paymentId)) return false;
   const expected = await hmacSha256Hex(keySecret, `${proof.orderId}|${proof.paymentId}`);
   return timingSafeEqualStr(expected, String(proof.signature).toLowerCase());
+};
+
+// ---------- one payment to keep a free sticker ----------
+
+/** The amount comes from our database, never from the browser. */
+export const createKeepOrder = async (tagId: string, amount: number, creds: Creds): Promise<string> => {
+  const order = await fetchRazorpay("orders", creds, {
+    amount,
+    currency: "INR",
+    receipt: `keep-${tagId}`,
+    partial_payment: false,
+    notes: { product: "smart-tag-keep", tag: tagId },
+  });
+  if (!/^order_[A-Za-z0-9]+$/.test(String(order.id))) throw new Error("Razorpay didn't return an order.");
+  return order.id;
+};
+
+/** The captured payment for one of our saved orders, or null if it hasn't been paid. */
+export const findKeepPayment = async (saved: { order_id: string; amount: number }, creds: Creds): Promise<string | null> => {
+  const list = await fetchRazorpay(`orders/${encodeURIComponent(saved.order_id)}/payments`, creds);
+  const paid = (Array.isArray(list?.items) ? list.items : []).find(
+    (p: any) => p.order_id === saved.order_id && p.status === "captured" && p.currency === "INR" && p.amount === saved.amount
+  );
+  return paid ? String(paid.id) : null;
 };

@@ -1,5 +1,6 @@
 import { html, raw } from "hono/html";
 import type { OrderSummary, Tag, TagDetails, User } from "./db";
+import { canPay, EXTRA_DAYS, freeState, freeUntil, lastExtraDay, lastFreeDay, monthsText, rupees, type Terms } from "./free-period";
 import { ICON } from "./views";
 
 /**
@@ -17,7 +18,7 @@ code{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-size:.93em}
 :focus-visible{outline:3px solid #a5b4fc;outline-offset:2px}
 .container{width:100%;max-width:1120px;margin:0 auto;padding:0 16px}
 main{flex:1;padding:28px 0 64px}
-.muted{color:var(--muted);font-size:14px}.stack{display:grid;gap:16px}.stack>*{min-width:0}.gap-lg{gap:32px}
+[hidden]{display:none!important}.muted{color:var(--muted);font-size:14px}.stack{display:grid;gap:16px}.stack>*{min-width:0}.gap-lg{gap:32px}
 /* header */
 .site-head{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.94);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
 .bar{display:flex;align-items:center;justify-content:space-between;gap:12px;height:64px}
@@ -82,15 +83,15 @@ const SITE_LINKS: [string, string][] = [
 const firstName = (user: User) => (user.name ?? "").trim().split(/\s+/)[0] || "";
 const initial = (user: User) => (firstName(user) || user.email).charAt(0).toUpperCase();
 
-type Shell = { title: string; siteOrigin: string; user?: User | null; /** Adds the admin link to the menu (team members only). */ admin?: boolean };
+type Shell = { title: string; siteOrigin: string; user?: User | null; /** Adds the admin link to the menu (team members only). */ admin?: boolean; /** Lets the payment window see which site opened it. */ payment?: boolean };
 
-export const shell = ({ title, siteOrigin, user, admin }: Shell, body: unknown) => html`<!doctype html>
+export const shell = ({ title, siteOrigin, user, admin, payment }: Shell, body: unknown) => html`<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex, nofollow" />
-    <meta name="referrer" content="same-origin" />
+    <meta name="referrer" content="${payment ? "strict-origin-when-cross-origin" : "same-origin"}" />
     <title>${title} · RichLifeTools</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -199,6 +200,21 @@ export type BulkOrder = { order: OrderSummary; links: string[]; tagIds: string[]
 const stickerPageUrl = (siteOrigin: string, ids: string[], theme: string) =>
   `${siteOrigin}/parking/sticker?tag=${ids.join(",")}&theme=${theme || "lime"}`;
 
+/** One line about a free sticker's end date, for its owner. */
+const freeText = (t: Tag) => {
+  const price = rupees(t.keep_price ?? 0);
+  switch (freeState(t)) {
+    case "free":
+      return `Free until ${lastFreeDay(t.free_until!)}, then ${price} once to keep using it.`;
+    case "extra":
+      return `Your free period has ended. Pay ${price} once by ${lastExtraDay(t.free_until!)} to keep your contact buttons on.`;
+    case "ended":
+      return `Your free period has ended, so Call, WhatsApp and Email are paused.${t.emergency_enabled ? " Your emergency contact still works." : ""} Pay ${price} once to turn them back on.`;
+    default:
+      return "";
+  }
+};
+
 const stickerCard = (t: Tag, siteOrigin: string) => {
   if (t.status === "unactivated") {
     return html`<article class="card tag-card">
@@ -215,11 +231,13 @@ const stickerCard = (t: Tag, siteOrigin: string) => {
     t.emergency_enabled ? "Emergency contact" : "",
   ].filter(Boolean);
   return html`<article class="card tag-card">
-    <div class="split"><span class="plate">${t.vehicle_no || "No number"}</span><span class="pill ${active ? "on" : "off"}">${active ? "Active" : "Turned off"}</span></div>
+    <div class="split"><span class="plate">${t.vehicle_no || "No number"}</span>${freeState(t) === "ended" && active ? html`<span class="pill wait">Paused</span>` : html`<span class="pill ${active ? "on" : "off"}">${active ? "Active" : "Turned off"}</span>`}</div>
     <div class="chips">${options.length ? options.map((o) => html`<span class="chip">${o}</span>`) : html`<span class="chip">No contact option turned on</span>`}</div>
     <p class="muted">Sticker <code>${t.id}</code></p>
+    ${canPay(t) ? html`<p style="font-size:14px">${freeText(t)}</p>` : ""}
     <div class="actions">
-      <a class="btn btn-main" href="/dashboard/${t.id}">Edit details</a>
+      ${canPay(t) && freeState(t) !== "free" ? html`<a class="btn btn-main" style="flex:1 0 100%" href="/dashboard/${t.id}/pay">Pay ${rupees(t.keep_price ?? 0)}</a>` : ""}
+      <a class="btn ${canPay(t) && freeState(t) !== "free" ? "btn-line" : "btn-main"}" href="/dashboard/${t.id}">Edit details</a>
       <a class="btn btn-line" href="${stickerPageUrl(siteOrigin, [t.id], t.theme)}" target="_blank" rel="noopener">Download</a>
     </div>
   </article>`;
@@ -362,7 +380,7 @@ export const activatePage = (
   user: User,
   tagId: string,
   values: TagDetails,
-  opts: { siteOrigin: string; token?: string; flash?: { kind: "ok" | "err"; text: string } }
+  opts: { siteOrigin: string; token?: string; flash?: { kind: "ok" | "err"; text: string }; terms?: Terms | null; /** Handed over with a free period already running. */ given?: Tag }
 ) =>
   shell(
     { title: "Set up your sticker", siteOrigin: opts.siteOrigin, user },
@@ -373,6 +391,16 @@ export const activatePage = (
       <form class="stack" method="post" action="/activate/${tagId}">
         ${opts.token ? html`<input type="hidden" name="t" value="${opts.token}" />` : ""}
         ${detailsFields(values)}
+        ${opts.terms
+          ? html`<section class="card stack"><h2>Free for ${monthsText(opts.terms.months)}</h2>
+              <ul class="muted" style="margin:0;padding-left:18px;display:grid;gap:6px;font-size:15px">
+                <li>Free until <b>${lastFreeDay(freeUntil(Date.now(), opts.terms.months))}</b> if you activate today. You don't pay anything now.</li>
+                <li>To keep using it after that, pay <b>${rupees(opts.terms.price)} once</b>. No yearly fee, and nothing is charged automatically.</li>
+                <li>If you don't pay, Call, WhatsApp and Email pause ${EXTRA_DAYS} days later. Your emergency contact keeps working.</li>
+              </ul></section><input type="hidden" name="terms" value="${opts.terms.months}:${opts.terms.price}" />`
+          : opts.given && canPay(opts.given)
+            ? html`<section class="card"><p style="font-size:15px">${freeText(opts.given)}</p></section>`
+            : ""}
         <button class="btn btn-main btn-big" type="submit">Activate sticker</button>
       </form>
     </div>`
@@ -416,6 +444,13 @@ export const editPage = (
         </form>
 
         <aside class="stack">
+          ${canPay(tag)
+            ? html`<section class="card stack"><div class="split"><h2>${freeState(tag) === "free" ? "Free period" : "Free period ended"}</h2>${freeState(tag) === "ended" ? html`<span class="pill wait">Paused</span>` : ""}</div>
+                <p style="font-size:15px">${freeText(tag)}</p>
+                <div class="actions"><a class="btn ${freeState(tag) === "free" ? "btn-line" : "btn-main"}" href="/dashboard/${tag.id}/pay">Pay ${rupees(tag.keep_price ?? 0)} once</a></div></section>`
+            : freeState(tag) === "paid"
+              ? html`<section class="card stack"><div class="split"><h2>Paid</h2><span class="pill on">No end date</span></div><p class="muted">One-time payment received. There's nothing more to pay for this sticker.</p></section>`
+              : ""}
           <section class="card stack">
             <h2>Activity</h2>
             <div class="list">
@@ -453,15 +488,76 @@ export const editPage = (
   );
 };
 
-export const acceptTransferPage = (user: User, tagId: string, token: string, siteOrigin: string) =>
+export const acceptTransferPage = (user: User, tagId: string, token: string, siteOrigin: string, tag?: Tag) =>
   shell(
     { title: "Accept sticker", siteOrigin, user },
     html`<div class="card empty" style="max-width:620px;margin:24px auto">
       <h1 style="font-size:28px">Someone is giving you a sticker</h1>
       <p class="muted" style="font-size:16px">Sticker <code>${tagId}</code> will be added to your account (${user.email}). The previous owner's details are removed, and you add your own next.</p>
+      ${tag && canPay(tag) ? html`<p style="font-size:15px">${freeText(tag)}</p>` : ""}
       <form method="post" action="/transfer/${tagId}">
         <input type="hidden" name="t" value="${token}" />
         <button class="btn btn-main btn-big" type="submit">Accept and set up</button>
       </form>
     </div>`
   );
+
+// ---------------------------------------------------------------- pay to keep a free sticker
+
+export const payPage = (user: User, tag: Tag, opts: { siteOrigin: string; keyId: string }) => {
+  const price = rupees(tag.keep_price ?? 0);
+  return shell(
+    { title: "Keep your sticker", siteOrigin: opts.siteOrigin, user, payment: true },
+    html`<div class="stack" style="max-width:560px;margin:0 auto">
+      ${crumbs(tag.vehicle_no || "Sticker")}
+      <h1>Keep your sticker</h1>
+      <section class="card stack">
+        <div class="split" style="align-items:center"><span class="plate">${tag.vehicle_no || tag.id}</span><b style="font-size:26px">${price}</b></div>
+        <p>${freeText(tag)}</p>
+        <ul class="muted" style="margin:0;padding-left:18px;display:grid;gap:6px">
+          <li>One payment for this sticker. No yearly fee.</li>
+          <li>${freeState(tag) === "free" ? "You can pay now or wait until the free period ends." : "Your contact buttons work as soon as the payment is confirmed."}</li>
+        </ul>
+        <div id="pay-error" class="flash err" role="alert" hidden></div>
+        <button id="pay" class="btn btn-main btn-big" type="button">Pay ${price}</button>
+        <p class="muted">UPI, card or net banking, handled by Razorpay. <a href="${opts.siteOrigin}/refund-policy">Refund policy</a></p>
+      </section>
+      <form id="confirm" method="post" action="/dashboard/${tag.id}/pay/confirm">
+        <input type="hidden" name="razorpay_order_id" /><input type="hidden" name="razorpay_payment_id" /><input type="hidden" name="razorpay_signature" />
+      </form>
+    </div>
+    <script src="https://checkout.razorpay.com/v1/checkout.js" async></script>
+    <script>
+      (function () {
+        var button = document.getElementById("pay"), error = document.getElementById("pay-error"), form = document.getElementById("confirm");
+        var label = button.textContent, here = ${raw(JSON.stringify(`/dashboard/${tag.id}`))};
+        function ready() { button.disabled = false; button.textContent = label; }
+        function fail(text) { error.textContent = text; error.hidden = false; ready(); }
+        button.addEventListener("click", function () {
+          error.hidden = true;
+          if (!window.Razorpay) return fail("The payment window didn't load. Check your connection, turn off any ad blocker and try again.");
+          button.disabled = true; button.textContent = "Opening payment…";
+          fetch(here + "/pay/order", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+            .then(function (r) { return r.json(); })
+            .then(function (o) {
+              if (o.paid) { location.href = here + "?paid=1"; return; }
+              if (!o.orderId) throw new Error(o.error);
+              new window.Razorpay({
+                key: ${raw(JSON.stringify(opts.keyId))}, order_id: o.orderId, amount: o.amount, currency: "INR",
+                name: "RichLifeTools", description: "Smart Parking Sticker, one-time payment",
+                prefill: { email: ${raw(JSON.stringify(user.email).replace(/</g, "\\u003c"))}, contact: ${raw(JSON.stringify(tag.phone))} },
+                theme: { color: "#4f46e5" },
+                modal: { ondismiss: ready },
+                handler: function (res) {
+                  button.disabled = true; button.textContent = "Confirming payment…";
+                  ["razorpay_order_id", "razorpay_payment_id", "razorpay_signature"].forEach(function (k) { form.elements[k].value = res[k]; });
+                  form.submit();
+                }
+              }).open();
+            })
+            .catch(function (e) { fail((e && e.message) || "Couldn't start the payment. Please try again."); });
+        });
+      })();
+    </script>`
+  );
+};
