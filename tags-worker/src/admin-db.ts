@@ -153,6 +153,20 @@ export const createAdminDb = (db: D1Database) => ({
   async setSold(id: string, sold: number, returned: number) {
     await db.prepare("UPDATE batches SET sold = ?, returned = ? WHERE id = ?").bind(sold, returned, id).run();
   },
+  /** Removes a batch and its stickers for good. Does nothing if one was activated, or a sale or payment is recorded. */
+  async deleteBatch(id: string) {
+    // Checked inside every statement, so a sticker activated at the same moment is never lost.
+    const unused = `EXISTS (SELECT 1 FROM batches b WHERE b.id = ?1 AND b.sold = 0)
+      AND NOT EXISTS (SELECT 1 FROM tags WHERE tags.batch_id = ?1 AND ${ACTIVATED})
+      AND NOT EXISTS (SELECT 1 FROM batch_payments p WHERE p.batch_id = ?1 AND p.cancelled_at IS NULL)`;
+    const results = await db.batch([
+      db.prepare(`DELETE FROM scans WHERE tag_id IN (SELECT id FROM tags WHERE batch_id = ?1) AND ${unused}`).bind(id),
+      db.prepare(`DELETE FROM tags WHERE batch_id = ?1 AND ${unused}`).bind(id),
+      db.prepare(`DELETE FROM batch_payments WHERE batch_id = ?1 AND ${unused}`).bind(id),
+      db.prepare(`DELETE FROM batches WHERE id = ?1 AND ${unused}`).bind(id),
+    ]);
+    return results[3].meta.changes > 0;
+  },
   async batchTags(id: string) {
     return (await db.prepare("SELECT * FROM tags WHERE batch_id = ? ORDER BY id").bind(id).all<AdminTag>()).results;
   },
