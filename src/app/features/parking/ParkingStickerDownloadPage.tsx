@@ -15,9 +15,13 @@ import {
 } from "./tags";
 
 const TAG_ID = /^[2-9a-hjkmnp-z]{8}$/;
-/** Download page linked from the dashboard. One sticker: ?tag=k7x9m2qa&theme=lime. A whole order: ?tag=id1,id2,… */
+const BATCH_MAX = 500; // same as the admin dashboard
+
+/** Download page linked from the dashboard. One sticker: ?tag=k7x9m2qa&theme=lime. A whole order: ?tag=id1,id2,…
+ * The admin dashboard uses #batch=1&theme=…&tag=… instead, because a long list doesn't fit in a normal link. */
 export function ParkingStickerDownloadPage() {
-  const params = useMemo(() => new URLSearchParams(window.location.search), []);
+  const params = useMemo(() => new URLSearchParams(window.location.hash.includes("batch=1") ? window.location.hash.slice(1) : window.location.search), []);
+  const isBatch = params.get("batch") === "1";
   const tagIds = useMemo(() => [...new Set((params.get("tag") || "").toLowerCase().split(",").filter(Boolean))], [params]);
   const tagId = tagIds[0] || "";
   const [ordered] = useState<StickerTheme>(() => {
@@ -30,7 +34,7 @@ export function ParkingStickerDownloadPage() {
   const [preview, setPreview] = useState("");
   const [saving, setSaving] = useState<"" | "home" | "shop">("");
   const [error, setError] = useState("");
-  const valid = tagsEnabled() && tagIds.length > 0 && tagIds.length <= TAG_MAX_QUANTITY && tagIds.every((id) => TAG_ID.test(id));
+  const valid = tagsEnabled() && tagIds.length > 0 && tagIds.length <= (isBatch ? BATCH_MAX : TAG_MAX_QUANTITY) && tagIds.every((id) => TAG_ID.test(id));
 
   useEffect(() => {
     if (!valid) return;
@@ -115,10 +119,10 @@ export function ParkingStickerDownloadPage() {
                 </button>
               )}
               <a
-                href={tagDashboardUrl()}
+                href={isBatch ? tagDashboardUrl().replace(/dashboard$/, "admin/batches") : tagDashboardUrl()}
                 className="inline-flex items-center gap-2 rounded-2xl border border-[#dbe2ec] px-6 py-3.5 text-sm font-semibold text-[#33405a]"
               >
-                <Settings2 size={16} /> Back to dashboard
+                <Settings2 size={16} /> {isBatch ? "Back to batches" : "Back to dashboard"}
               </a>
             </div>
             <div className="mx-auto mt-6 grid max-w-lg gap-2 rounded-2xl bg-[#f6f8fb] p-4 text-left text-sm leading-6 text-[#45516a]">

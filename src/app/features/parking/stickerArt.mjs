@@ -48,25 +48,29 @@ export const stickersPdf = async ({ QRCode, PDFLib }, { logo, designs }, sticker
   const shop = mode === "shop";
   const doc = await PDFDocument.create();
   doc.setTitle(`Smart Parking Stickers (${a.label}, ${a.mm.w} x ${a.mm.h} mm)`);
-  const logoImage = await doc.embedPng(logo);
   const hex = (h) => rgb(...[1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255));
   const color = (c) => (shop ? cmyk(...c.cmyk) : hex(c.rgb));
   const scale = (a.mm.w / a.w) * PT;
 
+  // The artwork is stored once in the file and reused, so 500 stickers stay a small, quick PDF.
+  const box = shop ? BLEED * PT : 0;
+  const artW = a.mm.w * PT + 2 * box;
+  const artH = a.mm.h * PT + 2 * box;
+  const artDoc = await PDFDocument.create();
+  const artPage = artDoc.addPage([artW, artH]);
+  const paint = (page, d, left, top, fill) => page.drawSvgPath(d, { x: left, y: top, scale, color: color(fill), borderWidth: 0 });
+  if (shop) artPage.drawRectangle({ x: 0, y: 0, width: artW, height: artH, color: color(a.bg) });
+  else paint(artPage, a.outline, 0, artH, a.bg);
+  a.shapes.forEach((s) => paint(artPage, s.d, box, artH - box, s.fill));
+  if (shop) paint(artPage, a.notches, box, artH - box, { rgb: "#ffffff", cmyk: [0, 0, 0, 0] });
+  const logoSize = a.logo.size * scale;
+  artPage.drawImage(await artDoc.embedPng(logo), { x: box + a.logo.x * scale, y: artH - box - a.logo.y * scale - logoSize, width: logoSize, height: logoSize });
+  const [art] = await doc.embedPdf(await artDoc.save());
+
   /** Draws one sticker with its top-left corner at (left, top) in points, measured from the page bottom. */
   const draw = (page, left, top, url) => {
-    const path = (d, fill) => page.drawSvgPath(d, { x: left, y: top, scale, color: color(fill), borderWidth: 0 });
-    if (shop) {
-      const { width, height } = page.getSize();
-      page.drawRectangle({ x: 0, y: 0, width, height, color: color(a.bg) });
-    } else {
-      path(a.outline, a.bg);
-    }
-    a.shapes.forEach((s) => path(s.d, s.fill));
-    if (shop) path(a.notches, { rgb: "#ffffff", cmyk: [0, 0, 0, 0] });
-    path(qrPath(QRCode, url, a.qr), a.qr.color);
-    const size = a.logo.size * scale;
-    page.drawImage(logoImage, { x: left + a.logo.x * scale, y: top - a.logo.y * scale - size, width: size, height: size });
+    page.drawPage(art, { x: left - box, y: top + box - artH, width: artW, height: artH });
+    paint(page, qrPath(QRCode, url, a.qr), left, top, a.qr.color);
   };
 
   if (shop) {

@@ -16,6 +16,8 @@ export type Bindings = {
   RAZORPAY_WEBHOOK_SECRET: string;
   /** Long random secret used to sign "activate this sticker" share links. */
   TAG_LINK_SECRET: string;
+  /** Google account(s) that own the admin dashboard, comma separated. */
+  OWNER_EMAIL?: string;
   /** "true" only in .dev.vars. Ignored unless the request is to localhost. */
   ALLOW_DEV_LOGIN?: string;
   /** Local testing only (with ALLOW_DEV_LOGIN on localhost): base URL of a fake Razorpay API. */

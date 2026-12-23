@@ -26,6 +26,8 @@ export type Tag = {
   emergency_name: string;
   emergency_phone: string;
   activated_at: number | null;
+  /** Turned off by the admin team. Missing until migration 0002 has run. */
+  blocked_at?: number | null;
   created_at: number;
   updated_at: number;
 };
