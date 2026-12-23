@@ -48,5 +48,6 @@
     }
   }
   // Secrets (set with `npx wrangler secret put NAME`, never commit them):
-  // GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET, TAG_LINK_SECRET
+  // GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET, TAG_LINK_SECRET,
+  // OWNER_EMAIL (the Google account that owns the admin dashboard)
 }

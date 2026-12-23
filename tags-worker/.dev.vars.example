@@ -9,3 +9,4 @@ RAZORPAY_KEY_SECRET=your-test-secret
 RAZORPAY_WEBHOOK_SECRET=any-text-for-local-testing
 TAG_LINK_SECRET=any-long-random-string-for-local-testing
 ALLOW_DEV_LOGIN=true
+OWNER_EMAIL=owner@example.com

@@ -15,6 +15,7 @@ import {
   startGoogleLogin,
   startSession,
 } from "./auth";
+import admin, { adminAccess } from "./admin";
 import { createDb, SCAN_ACTIONS, type Db, type ScanAction, type Tag, type TagDetails, type User } from "./db";
 import type { Env } from "./env";
 import { checkPaymentSignature, loadPaidTagOrder, NotATagOrder, verifyTagOrderPayment, type VerifiedTagOrder } from "./razorpay";
@@ -85,6 +86,7 @@ app.use("/logout", csrf());
 app.use("/dev/*", csrf());
 
 app.get("/", (c) => c.redirect("/dashboard"));
+app.route("/admin", admin);
 
 // ------------------------------------------------------------------ public scan page
 
@@ -115,6 +117,7 @@ app.get(`/:id{${TAG_ID_PATTERN}}`, async (c) => {
   if (!tag) {
     return c.html(messagePage(c, "Sticker not found", "This QR code isn't linked to a Smart Parking Sticker."), 404);
   }
+  if (tag.blocked_at) return c.html(messagePage(c, "This sticker isn't in use", "It has been turned off. If you bought it, please contact the seller or RichLifeTools support."), 410);
   if (tag.status === "unactivated") return c.html(notActivatedPage(tag.id, c.env.ACCOUNT_ORIGIN));
   if (tag.status !== "active") {
     return c.html(
@@ -135,7 +138,7 @@ app.post("/api/events", async (c) => {
       return c.body(null, 400);
     }
     const tag = await db(c).getTag(body.tag);
-    if (!tag || tag.status !== "active") return c.body(null, 404);
+    if (!tag || tag.status !== "active" || tag.blocked_at) return c.body(null, 404);
     await db(c).logScan(tag.id, action);
     return c.body(null, 204);
   } catch {
@@ -284,6 +287,7 @@ app.post("/api/orders/setup", async (c) => {
   if (!order || order.payment_id !== proof.paymentId || !tag || tag.order_id !== order.id) {
     return c.json({ error: "This sticker isn't part of your order." }, 404);
   }
+  if (tag.blocked_at) return c.json({ error: "This sticker has been turned off. Please contact support." }, 409);
   if (tag.status !== "unactivated") return c.json({ error: "This sticker is already set up." }, 409);
   if (tag.owner_id) return c.json({ error: "This sticker has been given to someone else." }, 409);
 
@@ -408,6 +412,9 @@ const blankDetails = (user: User): TagDetails => ({
 const activationGate = async (c: Ctx, user: User, token: string) => {
   const tag = await db(c).getTag(c.req.param("id") ?? "");
   if (!tag) return { tag: null, page: c.html(messagePage(c, "Sticker not found", "This link doesn't match a sticker."), 404) };
+  if (tag.blocked_at) {
+    return { tag: null, page: c.html(messagePage(c, "This sticker can't be activated", "It has been turned off. Please contact the seller or RichLifeTools support with a photo of the sticker."), 410) };
+  }
   if (tag.owner_id === user.id && tag.status !== "unactivated") return { tag: null, page: c.redirect(`/dashboard/${tag.id}`) };
   if (tag.status !== "unactivated") {
     return {
@@ -509,7 +516,8 @@ app.get("/dashboard", async (c) => {
       bulk,
       printedOrders,
       c.env.SITE_ORIGIN,
-      "cancelled" in c.req.query() ? "Links cancelled. Links you already sent no longer work. Share again to send a new one." : undefined
+      "cancelled" in c.req.query() ? "Links cancelled. Links you already sent no longer work. Share again to send a new one." : undefined,
+      !!(await adminAccess(c.env, user.email))
     ));
 });
 
@@ -553,6 +561,7 @@ const renderEdit = async (c: Ctx, flash?: { kind: "ok" | "err"; text: string }, 
   if (!user) return loginRedirect(c);
   if (!tag) return c.html(messagePage(c, "Not found", "This sticker isn't in your account.", { href: "/dashboard", label: "My stickers" }), 404);
   if (tag.status === "unactivated") return c.redirect(`/activate/${tag.id}`);
+  if (tag.blocked_at && !flash) flash = { kind: "err", text: "RichLifeTools has turned off this sticker, so scanning it shows no contact details. Please contact support." };
   const transferUrl =
     "transfer" in c.req.query()
       ? `${c.env.ACCOUNT_ORIGIN}/transfer/${tag.id}?t=${await transferToken(c.env.TAG_LINK_SECRET, tag.id, tag.token_version)}`

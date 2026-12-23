@@ -82,9 +82,9 @@ const SITE_LINKS: [string, string][] = [
 const firstName = (user: User) => (user.name ?? "").trim().split(/\s+/)[0] || "";
 const initial = (user: User) => (firstName(user) || user.email).charAt(0).toUpperCase();
 
-type Shell = { title: string; siteOrigin: string; user?: User | null };
+type Shell = { title: string; siteOrigin: string; user?: User | null; /** Adds the admin link to the menu (team members only). */ admin?: boolean };
 
-const shell = ({ title, siteOrigin, user }: Shell, body: unknown) => html`<!doctype html>
+export const shell = ({ title, siteOrigin, user, admin }: Shell, body: unknown) => html`<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -110,6 +110,7 @@ const shell = ({ title, siteOrigin, user }: Shell, body: unknown) => html`<!doct
             ${user
               ? html`<div class="who">${user.name ? html`<b>${user.name}</b><br />` : ""}<span class="muted">${user.email}</span></div>
                   <a href="/dashboard">My stickers</a>
+                  ${admin ? html`<a href="/admin">Admin</a>` : ""}
                   <a href="${siteOrigin}/products/smart-parking-sticker">Buy stickers</a>`
               : ""}
             <div class="only-mobile">${user ? html`<hr />` : ""}${SITE_LINKS.map(([path, label]) => html`<a href="${siteOrigin}${path}">${label}</a>`)}</div>
@@ -147,7 +148,7 @@ const shell = ({ title, siteOrigin, user }: Shell, body: unknown) => html`<!doct
 
 const crumbs = (current: unknown) => html`<nav class="crumbs" aria-label="Breadcrumb"><a href="/dashboard">← My stickers</a><span aria-hidden="true">/</span><span>${current}</span></nav>`;
 
-const flashBox = (flash?: { kind: "ok" | "err"; text: string }) =>
+export const flashBox = (flash?: { kind: "ok" | "err"; text: string }) =>
   flash ? html`<div class="flash ${flash.kind}" role="${flash.kind === "err" ? "alert" : "status"}">${flash.text}</div>` : "";
 
 // ---------------------------------------------------------------- messages, sign in
@@ -273,7 +274,7 @@ const printedCard = (o: OrderSummary) => html`<article class="card stack">
   <p class="muted">Paid. We post these to your address. When they arrive, scan each one and tap <b>Activate</b> before sticking it.</p>
 </article>`;
 
-export const dashboardPage = (user: User, tags: Tag[], pending: PendingTag[], bulk: BulkOrder[], printed: OrderSummary[], siteOrigin: string, flash?: string) => {
+export const dashboardPage = (user: User, tags: Tag[], pending: PendingTag[], bulk: BulkOrder[], printed: OrderSummary[], siteOrigin: string, flash?: string, admin = false) => {
   const buyUrl = `${siteOrigin}/products/smart-parking-sticker`;
   const active = tags.filter((t) => t.status === "active").length;
   const toSetUp =
@@ -281,11 +282,11 @@ export const dashboardPage = (user: User, tags: Tag[], pending: PendingTag[], bu
   const nothing = !tags.length && !pending.length && !bulk.length && !printed.length;
 
   return shell(
-    { title: "My account", siteOrigin, user },
+    { title: "My account", siteOrigin, user, admin },
     html`<div class="stack gap-lg">
       <div class="split" style="align-items:center">
         <div><h1>${firstName(user) ? `Hi, ${firstName(user)}` : "My account"}</h1><p class="muted" style="margin-top:6px;overflow-wrap:anywhere">Signed in as ${user.email}</p></div>
-        ${nothing ? "" : html`<a class="btn btn-main" href="${buyUrl}">Buy more stickers</a>`}
+        <div class="actions">${admin ? html`<a class="btn btn-line" href="/admin">Admin dashboard</a>` : ""}${nothing ? "" : html`<a class="btn btn-main" href="${buyUrl}">Buy more stickers</a>`}</div>
       </div>
       ${flash ? flashBox({ kind: "ok", text: flash }) : ""}
 

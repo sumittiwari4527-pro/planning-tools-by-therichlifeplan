@@ -1,0 +1,191 @@
+// Database queries for the admin dashboard. Kept apart from db.ts so customer pages never depend on them.
+import type { Tag } from "./db";
+import { now, randomId } from "./util";
+
+export const CHANNELS = ["amazon", "shop", "society", "free", "website", "other"] as const;
+export type Channel = (typeof CHANNELS)[number];
+
+/** When a sticker in a batch counts as sold. */
+export const saleRule = (channel: string): "report" | "activation" | "upfront" | "none" =>
+  channel === "amazon" ? "report" : channel === "shop" ? "activation" : channel === "free" || channel === "website" ? "none" : "upfront";
+
+export type Batch = {
+  id: string;
+  name: string;
+  channel: string;
+  theme: string;
+  quantity: number;
+  created_at: number;
+  contact_name: string;
+  contact_phone: string;
+  note: string;
+  customer_price: number;
+  my_price: number;
+  sold: number;
+  returned: number;
+  created_by: string;
+};
+export type BatchStats = Batch & { activated: number; blocked: number; received: number; counted: number; earned: number; due: number };
+export type BatchInput = Pick<Batch, "name" | "contact_name" | "contact_phone" | "note" | "customer_price" | "my_price">;
+export type Payment = { id: number; batch_id: string; amount: number; note: string; created_by: string; created_at: number; cancelled_at: number | null };
+export type Staff = { email: string; role: "admin" | "manager"; can_create: number; can_money: number; can_stickers: number; added_by: string; created_at: number };
+export type AdminOrder = { id: string; payment_id: string; delivery: string; theme: string; quantity: number; amount: number; buyer_phone: string; created_at: number; emails: string | null; set_up: number; total: number };
+export type AdminTag = Tag & { blocked_at: number | null };
+
+// An owner or a setup date means someone activated it, even if it was handed on and is waiting for the new owner.
+const ACTIVATED = "(tags.owner_id IS NOT NULL OR tags.activated_at IS NOT NULL)";
+
+const withMoney = (b: Batch & { activated: number; blocked: number; received: number }): BatchStats => {
+  const rule = saleRule(b.channel);
+  const counted = rule === "report" ? Math.max(0, b.sold - b.returned) : rule === "activation" ? b.activated : rule === "upfront" ? b.quantity : 0;
+  const earned = counted * b.my_price;
+  return { ...b, counted, earned, due: earned - b.received };
+};
+
+const BATCH_SELECT = `SELECT batches.*,
+  (SELECT COUNT(*) FROM tags WHERE tags.batch_id = batches.id AND ${ACTIVATED}) AS activated,
+  (SELECT COUNT(*) FROM tags WHERE tags.batch_id = batches.id AND tags.blocked_at IS NOT NULL) AS blocked,
+  (SELECT COALESCE(SUM(amount), 0) FROM batch_payments WHERE batch_id = batches.id AND cancelled_at IS NULL) AS received
+  FROM batches`;
+
+export const createAdminDb = (db: D1Database) => ({
+  // ---------- team ----------
+  async getStaff(email: string) {
+    return db.prepare("SELECT * FROM staff WHERE email = ?").bind(email.toLowerCase()).first<Staff>();
+  },
+  async listStaff() {
+    return (await db.prepare("SELECT * FROM staff ORDER BY role, email").all<Staff>()).results;
+  },
+  async saveStaff(s: Omit<Staff, "created_at">) {
+    await db
+      .prepare(
+        `INSERT INTO staff (email, role, can_create, can_money, can_stickers, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (email) DO UPDATE SET role = excluded.role, can_create = excluded.can_create,
+           can_money = excluded.can_money, can_stickers = excluded.can_stickers`
+      )
+      .bind(s.email, s.role, s.can_create, s.can_money, s.can_stickers, s.added_by, now())
+      .run();
+  },
+  async removeStaff(email: string) {
+    await db.prepare("DELETE FROM staff WHERE email = ?").bind(email).run();
+  },
+  async log(email: string, action: string) {
+    await db.prepare("INSERT INTO admin_log (email, action, created_at) VALUES (?, ?, ?)").bind(email, action, now()).run();
+  },
+  async recentLog(limit = 40) {
+    return (await db.prepare("SELECT * FROM admin_log ORDER BY id DESC LIMIT ?").bind(limit).all<{ email: string; action: string; created_at: number }>()).results;
+  },
+
+  // ---------- summary ----------
+  async totals(monthStart: number) {
+    const [tags, orders, received] = await db.batch<Record<string, number>>([
+      db
+        .prepare(
+          `SELECT COUNT(*) AS total, COALESCE(SUM(${ACTIVATED}), 0) AS activated,
+             COALESCE(SUM(tags.blocked_at IS NOT NULL), 0) AS blocked,
+             COALESCE(SUM(NOT ${ACTIVATED} AND tags.blocked_at IS NULL), 0) AS waiting,
+             COALESCE(SUM(tags.activated_at >= ?), 0) AS activated_month,
+             COALESCE(SUM(tags.order_id IS NOT NULL), 0) AS web_total,
+             COALESCE(SUM(tags.order_id IS NOT NULL AND ${ACTIVATED}), 0) AS web_activated
+           FROM tags`
+        )
+        .bind(monthStart),
+      db
+        .prepare(
+          `SELECT COUNT(*) AS orders, COALESCE(SUM(amount), 0) AS amount, COALESCE(SUM(quantity), 0) AS stickers,
+             COALESCE(SUM(CASE WHEN created_at >= ? THEN amount END), 0) AS amount_month FROM orders`
+        )
+        .bind(monthStart),
+      db.prepare("SELECT COALESCE(SUM(amount), 0) AS month FROM batch_payments WHERE cancelled_at IS NULL AND created_at >= ?").bind(monthStart),
+    ]);
+    return { tags: tags.results[0], orders: orders.results[0], receivedMonth: received.results[0].month };
+  },
+  async listOrders(limit: number, offset: number) {
+    const { results } = await db
+      .prepare(
+        `SELECT orders.*, (SELECT GROUP_CONCAT(email, ', ') FROM order_emails WHERE order_id = orders.id) AS emails,
+           (SELECT COUNT(*) FROM tags WHERE tags.order_id = orders.id) AS total,
+           (SELECT COUNT(*) FROM tags WHERE tags.order_id = orders.id AND ${ACTIVATED}) AS set_up
+         FROM orders ORDER BY created_at DESC LIMIT ? OFFSET ?`
+      )
+      .bind(limit, offset)
+      .all<AdminOrder>();
+    return results;
+  },
+
+  // ---------- batches ----------
+  async listBatches() {
+    const { results } = await db.prepare(`${BATCH_SELECT} ORDER BY batches.created_at DESC`).all<Batch & { activated: number; blocked: number; received: number }>();
+    return results.map(withMoney);
+  },
+  async getBatch(id: string) {
+    const row = await db.prepare(`${BATCH_SELECT} WHERE batches.id = ?`).bind(id).first<Batch & { activated: number; blocked: number; received: number }>();
+    return row ? withMoney(row) : null;
+  },
+  /** Saves the batch and all its stickers together, or nothing. */
+  async createBatch(input: BatchInput & { channel: Channel; theme: string; quantity: number; created_by: string }) {
+    const ts = now();
+    const id = `b_${new Date(ts).toISOString().slice(0, 10).replace(/-/g, "")}_${randomId(5)}`;
+    const ids = new Set<string>();
+    while (ids.size < input.quantity) ids.add(randomId());
+    await db.batch([
+      db
+        .prepare(
+          `INSERT INTO batches (id, name, channel, theme, quantity, created_at, contact_name, contact_phone, note, customer_price, my_price, created_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(id, input.name, input.channel, input.theme, input.quantity, ts, input.contact_name, input.contact_phone, input.note, input.customer_price, input.my_price, input.created_by),
+      // One statement for any size: the IDs travel as a JSON list.
+      db
+        .prepare("INSERT INTO tags (id, batch_id, theme, created_at, updated_at) SELECT value, ?, ?, ?, ? FROM json_each(?)")
+        .bind(id, input.theme, ts, ts, JSON.stringify([...ids])),
+    ]);
+    return id;
+  },
+  async updateBatch(id: string, input: BatchInput, money: boolean) {
+    await db
+      .prepare(
+        `UPDATE batches SET name = ?, contact_name = ?, contact_phone = ?, note = ?${money ? ", customer_price = ?, my_price = ?" : ""} WHERE id = ?`
+      )
+      .bind(input.name, input.contact_name, input.contact_phone, input.note, ...(money ? [input.customer_price, input.my_price] : []), id)
+      .run();
+  },
+  async setSold(id: string, sold: number, returned: number) {
+    await db.prepare("UPDATE batches SET sold = ?, returned = ? WHERE id = ?").bind(sold, returned, id).run();
+  },
+  async batchTags(id: string) {
+    return (await db.prepare("SELECT * FROM tags WHERE batch_id = ? ORDER BY id").bind(id).all<AdminTag>()).results;
+  },
+  /** Turns every sticker nobody has activated off or back on. */
+  async blockUnused(id: string, block: boolean) {
+    const result = await db
+      .prepare(`UPDATE tags SET blocked_at = ?, updated_at = ? WHERE batch_id = ? AND NOT ${ACTIVATED} AND blocked_at IS ${block ? "" : "NOT "}NULL`)
+      .bind(block ? now() : null, now(), id)
+      .run();
+    return result.meta.changes;
+  },
+  async listPayments(batchId: string) {
+    return (await db.prepare("SELECT * FROM batch_payments WHERE batch_id = ? ORDER BY id DESC").bind(batchId).all<Payment>()).results;
+  },
+  async addPayment(batchId: string, amount: number, note: string, by: string) {
+    await db.prepare("INSERT INTO batch_payments (batch_id, amount, note, created_by, created_at) VALUES (?, ?, ?, ?, ?)").bind(batchId, amount, note, by, now()).run();
+  },
+  async cancelPayment(batchId: string, paymentId: number) {
+    const r = await db.prepare("UPDATE batch_payments SET cancelled_at = ? WHERE id = ? AND batch_id = ? AND cancelled_at IS NULL").bind(now(), paymentId, batchId).run();
+    return r.meta.changes > 0;
+  },
+
+  // ---------- stickers ----------
+  async findStickers(q: string) {
+    const plain = q.replace(/[\s-]/g, "");
+    const { results } = await db
+      .prepare(`SELECT * FROM tags WHERE id = ? OR (vehicle_no != '' AND REPLACE(REPLACE(vehicle_no, ' ', ''), '-', '') = ?) LIMIT 20`)
+      .bind(plain.toLowerCase(), plain.toUpperCase())
+      .all<AdminTag>();
+    return results;
+  },
+  async setBlocked(id: string, blocked: boolean) {
+    await db.prepare("UPDATE tags SET blocked_at = ?, updated_at = ? WHERE id = ?").bind(blocked ? now() : null, now(), id).run();
+  },
+});
+export type AdminDb = ReturnType<typeof createAdminDb>;

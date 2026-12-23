@@ -1,0 +1,236 @@
+import { html, raw } from "hono/html";
+import { flashBox, shell } from "./account-views";
+import { saleRule, type AdminOrder, type AdminTag, type BatchStats, type Payment, type Staff } from "./admin-db";
+import type { User } from "./db";
+
+export type Access = { role: "owner" | "admin" | "manager"; create: boolean; money: boolean; stickers: boolean; team: boolean };
+export type Page = { user: User; access: Access; siteOrigin: string; flash?: { kind: "ok" | "err"; text: string } };
+
+export const CHANNEL_LABEL: Record<string, string> = {
+  amazon: "Amazon",
+  shop: "Shop",
+  society: "Society or company",
+  free: "Free giveaway",
+  website: "Stock for website orders",
+  other: "Other sale",
+};
+const RULE_TEXT = {
+  report: "Counts as sold when you enter Amazon's sold and returned numbers.",
+  activation: "Counts as sold when a customer activates the sticker.",
+  upfront: "The whole batch counts as sold when you create it.",
+  none: "No money is tracked here.",
+};
+const THEMES = [["lime", "Lime"], ["white", "White"], ["green", "Green"], ["bike", "Bike"]];
+
+export const rupees = (paise: number) => `${paise < 0 ? "-" : ""}₹${(Math.abs(paise) / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+const plain = (paise: number) => (paise ? String(paise / 100) : "");
+const date = (ms: number) => new Date(ms).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" });
+const dateTime = (ms: number) => new Date(ms).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
+const pct = (n: number, of: number) => (of ? Math.round((n / of) * 100) : 0);
+
+const STYLE = raw(`<style>
+.tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-bottom:24px;scrollbar-width:none}.tabs a{padding:10px 16px;border-radius:12px;font-size:14px;font-weight:600;color:var(--muted);text-decoration:none;white-space:nowrap}.tabs a:hover{background:#eceff5}.tabs a[aria-current]{background:var(--ink);color:#fff}
+.stats.four{grid-template-columns:repeat(2,minmax(0,1fr))}@media(min-width:760px){.stats.four{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.stat small{display:block;color:var(--muted);font-size:12px;margin-top:4px}
+.rows{display:grid;gap:10px}.row{display:grid;gap:10px;text-decoration:none;background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px}a.row:hover{border-color:#c7cdfb}
+.nums{display:flex;gap:8px 20px;flex-wrap:wrap;font-size:14px}.nums span{color:var(--muted)}.nums b{color:var(--ink)}
+.bar-track{height:8px;border-radius:99px;background:#e9edf4;overflow:hidden}.bar-fill{height:100%;background:var(--green)}
+.owed{color:#8a5a00}select,input[type=number],input[type=search]{width:100%;padding:12px 14px;border:1px solid #cfd6e4;border-radius:12px;font:400 16px Inter,system-ui,sans-serif;background:#fff;color:var(--ink)}
+textarea.note{font:400 16px Inter,system-ui,sans-serif}.designs{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}@media(min-width:640px){.designs{grid-template-columns:repeat(4,1fr)}}
+.search{display:flex;gap:8px}.search input{min-width:0}.narrow{max-width:760px}
+</style>`);
+
+const page = (p: Page, title: string, active: string, body: unknown) => {
+  const tabs: [string, string, string, boolean][] = [
+    ["home", "/admin", "Overview", true],
+    ["batches", "/admin/batches", "Batches", true],
+    ["orders", "/admin/orders", "Website orders", p.access.money],
+    ["stickers", "/admin/stickers", "Find a sticker", true],
+    ["team", "/admin/team", "Team", p.access.team],
+  ];
+  return shell(
+    { title: `${title} · Admin`, siteOrigin: p.siteOrigin, user: p.user, admin: true },
+    html`${STYLE}
+      <nav class="tabs" aria-label="Admin">${tabs.filter((t) => t[3]).map(([id, href, label]) => html`<a href="${href}" ${id === active ? raw('aria-current="page"') : ""}>${label}</a>`)}</nav>
+      <div class="stack" style="gap:24px">${flashBox(p.flash)}${body}</div>
+      <script>
+        // On a phone, bring the open tab into view.
+        var tabs = document.querySelector(".tabs"), on = tabs.querySelector("[aria-current]");
+        if (on) tabs.scrollLeft = on.offsetLeft - tabs.offsetLeft - 24;
+        // A double tap must not create a batch or payment twice.
+        document.addEventListener("submit", function (e) {
+          if (e.target.dataset.sent) return e.preventDefault();
+          if (e.target.method === "post") e.target.dataset.sent = "1";
+        });
+        window.addEventListener("pageshow", function () { document.querySelectorAll("form[data-sent]").forEach(function (f) { delete f.dataset.sent; }); });
+      </script>`
+  );
+};
+
+const progress = (n: number, of: number) =>
+  html`<div class="bar-track" role="img" aria-label="${n} of ${of} activated"><div class="bar-fill" style="width:${pct(n, of)}%"></div></div>`;
+
+const batchRow = (b: BatchStats, money: boolean) => {
+  const tracks = saleRule(b.channel) !== "none";
+  return html`<a class="row" href="/admin/batches/${b.id}">
+    <div class="split"><div><b>${b.name}</b><p class="muted">${CHANNEL_LABEL[b.channel] ?? b.channel}${b.contact_name ? ` · ${b.contact_name}` : ""} · ${date(b.created_at)}</p></div>
+      ${money && tracks ? (b.my_price ? (b.due > 0 ? html`<span class="pill wait">${rupees(b.due)} due</span>` : b.earned ? html`<span class="pill on">Paid</span>` : "") : html`<span class="pill off">Price not set</span>`) : ""}</div>
+    ${progress(b.activated, b.quantity)}
+    <div class="nums"><span><b>${b.quantity}</b> stickers</span><span><b>${b.activated}</b> activated</span>${b.blocked ? html`<span><b>${b.blocked}</b> turned off</span>` : ""}${money && tracks ? html`<span><b>${rupees(b.earned)}</b> sales</span>` : ""}</div>
+  </a>`;
+};
+
+// ---------------------------------------------------------------- overview
+
+export type Totals = { tags: Record<string, number>; orders: Record<string, number>; receivedMonth: number };
+
+export const adminHomePage = (p: Page, t: Totals, batches: BatchStats[]) => {
+  const money = p.access.money;
+  const batchSales = batches.reduce((n, b) => n + b.earned, 0);
+  const due = batches.reduce((n, b) => n + Math.max(0, b.due), 0);
+  const channels = [...new Set(batches.map((b) => b.channel))].map((channel) => {
+    const list = batches.filter((b) => b.channel === channel);
+    const sum = (f: (b: BatchStats) => number) => list.reduce((n, b) => n + f(b), 0);
+    return { label: CHANNEL_LABEL[channel] ?? channel, made: sum((b) => b.quantity), activated: sum((b) => b.activated), sales: sum((b) => b.earned), due: sum((b) => Math.max(0, b.due)), tracks: saleRule(channel) !== "none" };
+  });
+  return page(p, "Overview", "home", html`
+    <div class="split" style="align-items:center"><h1>Sticker sales</h1>${p.access.create ? html`<a class="btn btn-main" href="/admin/batches/new">Create stickers</a>` : ""}</div>
+    ${money
+      ? html`<section class="stats four" aria-label="Money">
+          <div class="stat"><b>${rupees(t.orders.amount + batchSales)}</b><span>Total sales</span></div>
+          <div class="stat"><b>${rupees(t.orders.amount)}</b><span>Website</span><small>${rupees(t.orders.amount_month)} this month</small></div>
+          <div class="stat"><b>${rupees(batchSales)}</b><span>Amazon, shops, societies</span><small>${rupees(t.receivedMonth)} received this month</small></div>
+          <div class="stat"><b class="${due ? "owed" : ""}">${rupees(due)}</b><span>Still to collect</span></div>
+        </section>`
+      : ""}
+    <section class="stats four" aria-label="Stickers">
+      <div class="stat"><b>${t.tags.total}</b><span>Stickers made</span></div>
+      <div class="stat"><b>${t.tags.activated}</b><span>Activated</span><small>${t.tags.activated_month} this month</small></div>
+      <div class="stat"><b>${t.tags.waiting}</b><span>Not activated</span></div>
+      <div class="stat"><b>${t.tags.blocked}</b><span>Turned off by us</span></div>
+    </section>
+    <section class="stack"><h2>By channel</h2><div class="rows">
+      <div class="row"><b>Website downloads and printed orders</b>${progress(t.tags.web_activated, t.tags.web_total)}<div class="nums"><span><b>${t.tags.web_total}</b> made</span><span><b>${t.tags.web_activated}</b> activated</span>${money ? html`<span><b>${t.orders.orders}</b> orders</span><span><b>${rupees(t.orders.amount)}</b> sales</span>` : ""}</div></div>
+      ${channels.map((c) => html`<div class="row"><b>${c.label}</b>${progress(c.activated, c.made)}<div class="nums"><span><b>${c.made}</b> made</span><span><b>${c.activated}</b> activated</span>${money && c.tracks ? html`<span><b>${rupees(c.sales)}</b> sales</span><span><b>${rupees(c.due)}</b> due</span>` : ""}</div></div>`)}
+    </div></section>
+    <section class="stack"><div class="split"><h2>Latest batches</h2>${batches.length > 5 ? html`<a class="btn-text" href="/admin/batches">See all ${batches.length}</a>` : ""}</div>
+      ${batches.length ? html`<div class="rows">${batches.slice(0, 5).map((b) => batchRow(b, money))}</div>` : html`<div class="card empty"><h3>No batches yet</h3><p class="muted">Create stickers for Amazon, a shop, a society or to give away. No payment needed.</p></div>`}
+    </section>
+    ${money ? html`<p class="muted">Website sales are the amounts paid at checkout. Razorpay fees and refunds aren't subtracted.</p>` : ""}`);
+};
+
+// ---------------------------------------------------------------- batches
+
+export const batchesPage = (p: Page, batches: BatchStats[], channel: string) =>
+  page(p, "Batches", "batches", html`
+    <div class="split" style="align-items:center"><h1>Batches</h1>${p.access.create ? html`<a class="btn btn-main" href="/admin/batches/new">Create stickers</a>` : ""}</div>
+    <div class="chips">${[["", "All"], ...Object.entries(CHANNEL_LABEL)].map(([id, label]) => html`<a class="btn ${id === channel ? "btn-main" : "btn-line"}" href="/admin/batches${id ? `?channel=${id}` : ""}">${label}</a>`)}</div>
+    ${batches.length ? html`<div class="rows">${batches.map((b) => batchRow(b, p.access.money))}</div>` : html`<div class="card empty"><h3>Nothing here yet</h3></div>`}`);
+
+export type BatchForm = Record<string, string>;
+const priceFields = (v: BatchForm) => html`
+  <label class="field">Price the customer pays (₹)<input type="number" name="customer_price" min="0" max="100000" step="0.01" inputmode="decimal" value="${v.customer_price ?? ""}" placeholder="199" /></label>
+  <label class="field">You get per sticker (₹)<input type="number" name="my_price" min="0" max="100000" step="0.01" inputmode="decimal" value="${v.my_price ?? ""}" placeholder="150" /><small>After the shop's share or Amazon's fees. Used for your sales total.</small></label>`;
+const whoFields = (v: BatchForm) => html`
+  <label class="field">Batch name<input type="text" name="name" maxlength="80" required value="${v.name ?? ""}" placeholder="Sharma Auto, January" /></label>
+  <label class="field">Who is it for? (optional)<input type="text" name="contact_name" maxlength="80" value="${v.contact_name ?? ""}" placeholder="Shop, society or person" /></label>
+  <label class="field">Their phone (optional)<input type="tel" name="contact_phone" maxlength="20" value="${v.contact_phone ?? ""}" placeholder="+919876543210" /></label>
+  <label class="field">Note (optional)<textarea class="note" name="note" rows="2" maxlength="300">${v.note ?? ""}</textarea></label>`;
+
+export const newBatchPage = (p: Page, v: BatchForm = {}) =>
+  page(p, "Create stickers", "batches", html`<div class="stack narrow">
+    <h1>Create stickers</h1>
+    <p class="muted">No payment is taken. You get a print file with a different QR on every sticker. Whoever scans one first and signs in can activate it.</p>
+    <form class="stack" method="post" action="/admin/batches">
+      <fieldset class="card"><legend>Where they're going</legend>
+        <label class="field">Channel<select name="channel" required><option value="">Choose one</option>${Object.entries(CHANNEL_LABEL).map(([id, label]) => html`<option value="${id}" ${v.channel === id ? "selected" : ""}>${label}</option>`)}</select></label>
+        <ul class="muted" style="margin:0;padding-left:18px"><li><b>Amazon:</b> sold when you enter Amazon's numbers</li><li><b>Shop:</b> sold when a customer activates it</li><li><b>Society, Other:</b> the whole batch is sold now</li><li><b>Free, Stock:</b> no money tracked</li></ul>
+        ${whoFields(v)}
+      </fieldset>
+      <fieldset class="card"><legend>Stickers</legend>
+        <label class="field">How many?<input type="number" name="quantity" min="1" max="500" required inputmode="numeric" value="${v.quantity ?? ""}" placeholder="50" /><small>Up to 500 in one batch.</small></label>
+        <div class="designs" role="radiogroup" aria-label="Design">${THEMES.map(([id, label]) => html`<label class="check"><input type="radio" name="theme" value="${id}" ${(v.theme || "lime") === id ? "checked" : ""} style="width:20px;height:20px;margin:0;accent-color:var(--brand)" /><span>${label}</span></label>`)}</div>
+      </fieldset>
+      ${p.access.money ? html`<fieldset class="card"><legend>Price</legend><div class="fields pair">${priceFields(v)}</div><p class="muted">Leave both empty for free stickers. You can change them later.</p></fieldset>` : ""}
+      <button class="btn btn-main btn-big" type="submit">Create stickers</button>
+    </form></div>`);
+
+export const batchPage = (p: Page, b: BatchStats, payments: Payment[], printUrl: string) => {
+  const rule = saleRule(b.channel);
+  const money = p.access.money && rule !== "none";
+  const unused = b.quantity - b.activated - b.blocked;
+  return page(p, b.name, "batches", html`
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="/admin/batches">← Batches</a></nav>
+    <div class="split" style="align-items:center"><div><h1>${b.name}</h1><p class="muted" style="margin-top:6px">${CHANNEL_LABEL[b.channel] ?? b.channel} · made ${date(b.created_at)}${b.created_by ? ` by ${b.created_by}` : ""}</p></div>
+      <div class="actions"><a class="btn btn-main" href="${printUrl}" target="_blank" rel="noopener">Print files</a><a class="btn btn-line" href="/admin/batches/${b.id}/stickers.csv">List (CSV)</a></div></div>
+    <section class="stats four"><div class="stat"><b>${b.quantity}</b><span>Stickers</span></div><div class="stat"><b>${b.activated}</b><span>Activated (${pct(b.activated, b.quantity)}%)</span></div><div class="stat"><b>${Math.max(0, unused)}</b><span>Not activated</span></div><div class="stat"><b>${b.blocked}</b><span>Turned off</span></div></section>
+    <div class="two"><div class="stack">
+      ${money ? html`<section class="card stack"><h2>Money</h2>
+        <div class="list"><div><span class="muted">Sold</span><b>${b.counted} × ${rupees(b.my_price)}</b></div><div><span class="muted">Sales</span><b>${rupees(b.earned)}</b></div><div><span class="muted">Received</span><b>${rupees(b.received)}</b></div><div><span class="muted">${b.due < 0 ? "Paid extra" : "Still to collect"}</span><b class="${b.due > 0 ? "owed" : ""}">${rupees(Math.abs(b.due))}</b></div></div>
+        <p class="muted">${RULE_TEXT[rule]}</p>
+        ${rule === "report" ? html`<form class="stack" method="post" action="/admin/batches/${b.id}/sold"><div class="fields pair"><label class="field">Total sold so far<input type="number" name="sold" min="0" max="${b.quantity}" required inputmode="numeric" value="${b.sold}" /></label><label class="field">Total returned<input type="number" name="returned" min="0" max="${b.quantity}" required inputmode="numeric" value="${b.returned}" /></label></div><div class="actions"><button class="btn btn-line" type="submit">Save Amazon numbers</button></div></form>` : ""}
+      </section>
+      <section class="card stack"><h2>Payments received</h2>
+        <form class="stack" method="post" action="/admin/batches/${b.id}/payments"><div class="fields pair"><label class="field">Amount (₹)<input type="number" name="amount" min="0.01" max="1000000" step="0.01" required inputmode="decimal" /></label><label class="field">Note (optional)<input type="text" name="note" maxlength="120" placeholder="UPI, cash…" /></label></div><div class="actions"><button class="btn btn-main" type="submit">Add payment</button></div></form>
+        ${payments.length ? html`<div class="rows">${payments.map((x) => html`<div class="split" style="border-top:1px solid var(--line);padding-top:10px;align-items:center"><div>${x.cancelled_at ? html`<s>${rupees(x.amount)}</s> <span class="pill off">Cancelled</span>` : html`<b>${rupees(x.amount)}</b>`}<p class="muted">${date(x.created_at)}${x.note ? ` · ${x.note}` : ""} · ${x.created_by}</p></div>${x.cancelled_at ? "" : html`<form method="post" action="/admin/batches/${b.id}/payments/${x.id}/cancel"><button class="btn btn-text" type="submit">Cancel</button></form>`}</div>`)}</div>` : html`<p class="muted">None yet.</p>`}
+      </section>` : ""}
+      ${p.access.create ? html`<form class="card stack" method="post" action="/admin/batches/${b.id}"><h2>Details</h2>${whoFields({ name: b.name, contact_name: b.contact_name, contact_phone: b.contact_phone, note: b.note })}
+        ${p.access.money && rule !== "none" ? html`<div class="fields pair">${priceFields({ customer_price: plain(b.customer_price), my_price: plain(b.my_price) })}</div><p class="muted">Changing "You get" also changes the sales already counted for this batch.</p>` : ""}
+        <div class="actions"><button class="btn btn-main" type="submit">Save</button></div></form>`
+        : html`<section class="card stack"><h2>Details</h2><p>${b.contact_name || "No contact added"}</p>${b.note ? html`<p class="muted">${b.note}</p>` : ""}</section>`}
+    </div>
+    <aside class="stack">${p.access.stickers ? html`<section class="card stack"><h2>Lost or returned stock?</h2><p class="muted">Turn off every sticker in this batch that nobody has activated. Active customers aren't affected.</p>
+      ${unused > 0 ? html`<form class="stack" method="post" action="/admin/batches/${b.id}/unused"><input type="hidden" name="block" value="1" /><label class="check"><input type="checkbox" name="sure" value="1" required /><span>Yes, turn off ${unused} unused stickers</span></label><button class="btn btn-danger" type="submit">Turn off unused</button></form>` : ""}
+      ${b.blocked ? html`<form method="post" action="/admin/batches/${b.id}/unused"><button class="btn btn-line" type="submit">Turn unused stickers back on</button></form>` : ""}
+      ${unused <= 0 && !b.blocked ? html`<p class="muted">Every sticker in this batch is activated.</p>` : ""}</section>` : ""}
+      <section class="card stack"><h2>Batch ID</h2><p><code>${b.id}</code></p></section></aside></div>`);
+};
+
+// ---------------------------------------------------------------- orders
+
+export const ordersPage = (p: Page, orders: AdminOrder[], pageNo: number, more: boolean) =>
+  page(p, "Website orders", "orders", html`<div><h1>Website orders</h1><p class="muted" style="margin-top:6px">Delivery addresses for printed orders are in your support inbox.</p></div>
+    ${orders.length ? html`<div class="rows">${orders.map((o) => html`<div class="row"><div class="split"><div><b>${o.quantity} × ${o.delivery === "physical" ? "printed" : "download"}</b><p class="muted">${dateTime(o.created_at)} · ${o.theme}</p></div><b>${rupees(o.amount)}</b></div>
+      <div class="nums">${o.total ? html`<span><b>${o.set_up}</b> of ${o.total} activated</span>` : html`<span>Post from your printed stock</span>`}<span style="overflow-wrap:anywhere">${o.emails ?? ""}</span><span>${o.buyer_phone}</span></div><p class="muted"><code style="overflow-wrap:anywhere">${o.id}</code></p></div>`)}</div>` : html`<div class="card empty"><h3>No orders here</h3></div>`}
+    <div class="actions">${pageNo > 1 ? html`<a class="btn btn-line" href="/admin/orders?page=${pageNo - 1}">Newer</a>` : ""}${more ? html`<a class="btn btn-line" href="/admin/orders?page=${pageNo + 1}">Older</a>` : ""}</div>`);
+
+// ---------------------------------------------------------------- stickers
+
+const mask = (phone: string) => (phone ? `••••••${phone.slice(-4)}` : "Not added");
+
+export const stickersPage = (p: Page, q: string, found: AdminTag[], tagOrigin: string) =>
+  page(p, "Find a sticker", "stickers", html`<div class="stack narrow"><h1>Find a sticker</h1>
+    <form class="search" method="get" action="/admin/stickers"><input type="search" name="q" value="${q}" maxlength="80" aria-label="Sticker ID or vehicle number" placeholder="Sticker ID or vehicle number" /><button class="btn btn-main" type="submit">Find</button></form>
+    ${q && !found.length ? html`<div class="card empty"><h3>No sticker found</h3><p class="muted">Check the ID (the 8 characters at the end of the QR link) or type the full vehicle number.</p></div>` : ""}
+    ${found.map((t) => html`<section class="card stack"><div class="split"><h2><code>${t.id}</code></h2>${t.blocked_at ? html`<span class="pill wait">Turned off by us</span>` : t.status === "active" ? html`<span class="pill on">Active</span>` : t.status === "disabled" ? html`<span class="pill off">Turned off by owner</span>` : html`<span class="pill wait">Not activated</span>`}</div>
+      <div class="list"><div><span class="muted">Came from</span>${t.batch_id ? html`<a href="/admin/batches/${t.batch_id}"><b>Batch</b></a>` : html`<b>Website order</b>`}</div><div><span class="muted">Vehicle</span><b>${t.vehicle_no || "Not added"}</b></div><div><span class="muted">Phone</span><b>${mask(t.phone)}</b></div><div><span class="muted">Activated</span><b>${t.activated_at ? date(t.activated_at) : "No"}</b></div></div>
+      <div class="actions"><a class="btn btn-line" href="${tagOrigin}/${t.id}" target="_blank" rel="noopener">See scan page</a>
+      ${p.access.stickers ? html`<form method="post" action="/admin/stickers/${t.id}/block"><input type="hidden" name="block" value="${t.blocked_at ? "0" : "1"}" /><button class="btn ${t.blocked_at ? "btn-main" : "btn-danger"}" type="submit">${t.blocked_at ? "Turn back on" : "Turn off"}</button></form>` : ""}</div></section>`)}</div>`);
+
+// ---------------------------------------------------------------- team
+
+const permissionChecks = (s?: Staff) => html`
+  <label class="check"><input type="checkbox" name="can_create" value="1" ${!s || s.can_create ? "checked" : ""} /><span><b>Create stickers</b> and edit batch details</span></label>
+  <label class="check"><input type="checkbox" name="can_money" value="1" ${s?.can_money ? "checked" : ""} /><span><b>See money:</b> prices, sales, payments and website orders with customer contacts</span></label>
+  <label class="check"><input type="checkbox" name="can_stickers" value="1" ${s?.can_stickers ? "checked" : ""} /><span><b>Turn stickers off and on</b></span></label>`;
+
+export const teamPage = (p: Page, staff: Staff[], owners: string[], log: { email: string; action: string; created_at: number }[]) => {
+  const isOwner = p.access.role === "owner";
+  return page(p, "Team", "team", html`<div><h1>Team</h1><p class="muted" style="margin-top:6px">People sign in with the Google account you add here. Removing someone stops their access straight away.</p></div>
+    <div class="two"><div class="stack">
+      <section class="stack"><h2>People</h2><div class="rows">
+        ${owners.map((e) => html`<div class="row"><div class="split"><b style="overflow-wrap:anywhere">${e}</b><span class="pill on">Owner</span></div><p class="muted">Full access. Can't be removed here.</p></div>`)}
+        ${staff.map((s) => {
+          const canEdit = isOwner || s.role === "manager";
+          return html`<div class="row"><div class="split"><b style="overflow-wrap:anywhere">${s.email}</b><span class="pill off">${s.role === "admin" ? "Admin" : "Manager"}</span></div>
+            <p class="muted">${s.role === "admin" ? "Everything, except adding or removing admins." : ["Sees batches and finds stickers", s.can_create ? "creates stickers" : "", s.can_money ? "sees money" : "", s.can_stickers ? "turns stickers off" : ""].filter(Boolean).join(", ") + "."}</p>
+            ${canEdit ? html`<div class="actions" style="align-items:flex-start">${s.role === "manager" ? html`<details class="more"><summary>Change access</summary><form class="stack" method="post" action="/admin/team" style="display:grid"><input type="hidden" name="email" value="${s.email}" /><input type="hidden" name="role" value="manager" /><input type="hidden" name="update" value="1" />${permissionChecks(s)}<button class="btn btn-line" type="submit">Save</button></form></details>` : ""}<form method="post" action="/admin/team/remove"><input type="hidden" name="email" value="${s.email}" /><button class="btn btn-danger" type="submit">Remove</button></form></div>` : ""}</div>`;
+        })}</div></section>
+      <section class="card stack"><h2>Recent activity</h2>${log.length ? html`<div class="rows">${log.map((l) => html`<div style="overflow-wrap:anywhere"><span>${l.action}</span><p class="muted">${l.email} · ${dateTime(l.created_at)}</p></div>`)}</div>` : html`<p class="muted">Nothing yet.</p>`}</section>
+    </div>
+    <aside><form class="card stack" method="post" action="/admin/team"><h2>Add a person</h2>
+      <label class="field">Google account email<input type="email" name="email" required maxlength="120" placeholder="name@gmail.com" /></label>
+      ${isOwner ? html`<label class="field">Role<select name="role"><option value="manager">Manager (limited)</option><option value="admin">Admin (everything except admins)</option></select></label>` : html`<input type="hidden" name="role" value="manager" />`}
+      <p class="muted">A manager can always see batches and find a sticker. Choose what else they can do${isOwner ? " (ignored for admins)" : ""}:</p>${permissionChecks()}
+      <button class="btn btn-main" type="submit">Add</button></form></aside></div>`);
+};
