@@ -65,6 +65,7 @@ admin.onError((err, c) => {
 
 const DONE: Record<string, string> = {
   created: "Stickers created. Open Print files to download the PDF.",
+  deleted: "Batch deleted.",
   saved: "Saved.",
   paid: "Payment added.",
   cancelled: "Payment cancelled.",
@@ -205,6 +206,15 @@ admin.post("/batches/:id/unused", need("stickers"), async (c) => {
   await adb(c).blockUnused(b.id, block);
   await log(c, `Turned unused stickers ${block ? "off" : "back on"}: ${b.name}`);
   return c.redirect(`/admin/batches/${b.id}?done=${block ? "off" : "on"}`);
+});
+// Owner and admins only.
+admin.post("/batches/:id/delete", need("team"), async (c) => {
+  const b = await loadBatch(c);
+  if (!b) return noBatch(c);
+  if ((await formOf(c)).sure !== "1") return renderBatch(c, "Tick the box to confirm.");
+  if (!(await adb(c).deleteBatch(b.id))) return renderBatch(c, "This batch can't be deleted because it has activated stickers, Amazon sales or a payment.");
+  await log(c, `Deleted batch: ${b.name} (${b.quantity} stickers)`);
+  return c.redirect("/admin/batches?done=deleted");
 });
 admin.get("/batches/:id/stickers.csv", async (c) => {
   const b = await loadBatch(c);

@@ -183,6 +183,12 @@ export const batchPage = (p: Page, b: BatchStats, payments: Payment[], printUrl:
       ${unused > 0 ? html`<form class="stack" method="post" action="/admin/batches/${b.id}/unused"><input type="hidden" name="block" value="1" /><label class="check"><input type="checkbox" name="sure" value="1" required /><span>Yes, turn off ${unused} unused stickers</span></label><button class="btn btn-danger" type="submit">Turn off unused</button></form>` : ""}
       ${b.blocked ? html`<form method="post" action="/admin/batches/${b.id}/unused"><button class="btn btn-line" type="submit">Turn unused stickers back on</button></form>` : ""}
       ${unused <= 0 && !b.blocked ? html`<p class="muted">Every sticker in this batch is activated.</p>` : ""}</section>` : ""}
+      ${p.access.team ? html`<section class="card stack"><h2>Delete batch</h2>${
+        b.activated || b.sold || b.received
+          ? html`<p class="muted">This batch can't be deleted because ${b.activated ? "customers have activated stickers from it" : b.sold ? "it has Amazon sales" : "it has a payment. Cancel the payment first if it was a mistake"}.${b.activated || b.sold ? " You can turn off its unused stickers instead." : ""}</p>`
+          : html`<p class="muted">For tests and mistakes. If any were printed, their QR codes will never work again.</p>
+            <form class="stack" method="post" action="/admin/batches/${b.id}/delete"><label class="check"><input type="checkbox" name="sure" value="1" required /><span>Yes, delete this batch and its ${b.quantity} stickers for good</span></label><button class="btn btn-danger" type="submit">Delete batch</button></form>`
+      }</section>` : ""}
       <section class="card stack"><h2>Batch ID</h2><p><code>${b.id}</code></p></section></aside></div>`);
 };
 
