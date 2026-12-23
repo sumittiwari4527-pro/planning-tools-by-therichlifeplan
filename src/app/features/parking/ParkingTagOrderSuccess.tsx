@@ -5,8 +5,8 @@ import {
   TAG_ORDER_CONTACT_KEY,
   TAG_ORDER_PROOF_KEY,
   buildStickerForUrl,
-  downloadDataUrl,
-  printStickers,
+  downloadStickersPdf,
+  isTicketDesign,
   registerTagOrder,
   setupTagFromOrder,
   tagDashboardUrl,
@@ -102,6 +102,7 @@ export function ParkingTagOrderSuccess() {
   const [error, setError] = useState("");
   const [recover, setRecover] = useState(false);
   const [copied, setCopied] = useState("");
+  const [saving, setSaving] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -113,6 +114,7 @@ export function ParkingTagOrderSuccess() {
         setOrder(result);
         setStickers(result.stickers);
         if (result.stickers.length === 1 && result.stickers[0].activateUrl) setOpenForm(result.stickers[0].id);
+        if (result.quantity >= TAG_BULK_FROM) return; // bulk orders show no pictures, only the PDF
         const images = await Promise.all(result.stickers.map((s) => buildStickerForUrl(s.scanUrl, result.theme)));
         if (active) setStickers((prev) => prev.map((s, i) => ({ ...s, image: images[i] })));
       } catch (loadError) {
@@ -138,15 +140,22 @@ export function ParkingTagOrderSuccess() {
       window.setTimeout(() => setCopied(""), 1500);
     });
   const shareText = (url: string) => `Here's your Smart Parking Sticker. Tap to set it up for your vehicle: ${url}`;
-  const printAll = () => {
-    const ready = stickers.filter((s) => s.image).map((s) => ({ id: s.id, src: s.image! }));
-    if (!printStickers(ready, `Smart Parking Stickers – ${order?.orderId}`)) {
-      setError("Your browser blocked the print window. Allow pop-ups for this site and try again.");
+  const download = async (list: Sticker[], mode: "home" | "shop") => {
+    if (!order) return;
+    setSaving(`${mode}-${list.length > 1 ? "all" : list[0].id}`);
+    setError("");
+    try {
+      await downloadStickersPdf(list.map((s) => ({ id: s.id, url: s.scanUrl })), order.theme, mode);
+    } catch (pdfError) {
+      console.error("Couldn't build the PDF", pdfError);
+      setError("We couldn't make the PDF. Please try again, or open your dashboard to download it.");
+    } finally {
+      setSaving("");
     }
   };
 
   const isBulk = !!order && order.delivery === "digital" && order.quantity >= TAG_BULK_FROM;
-  const allImages = stickers.length > 0 && stickers.every((s) => s.image);
+  const shopReady = !!order && isTicketDesign(order.theme);
 
   return (
     <div className="min-h-screen bg-[#f8f9fb] px-4 pb-16 pt-24">
@@ -179,15 +188,27 @@ export function ParkingTagOrderSuccess() {
           )}
 
           {order?.delivery === "digital" && !isBulk && stickers.length === 1 && (
-            <p className="mx-auto mt-3 max-w-lg text-sm leading-6 text-[#6b7a99]">One last step: add the details people see when they scan it. Then download, print and stick it inside your windshield.</p>
+            <p className="mx-auto mt-3 max-w-lg text-sm leading-6 text-[#6b7a99]">One last step: add the details people see when they scan it. Then download the PDF and print it.</p>
           )}
           {order?.delivery === "digital" && !isBulk && stickers.length > 1 && (
             <p className="mx-auto mt-3 max-w-lg text-sm leading-6 text-[#6b7a99]">Set up the stickers you'll use, and <b>share</b> the others with whoever will use them, so they add their own details.</p>
           )}
           {order?.delivery === "digital" && stickers.length > 1 && (
-            <button type="button" disabled={!allImages} onClick={printAll} className="mt-5 inline-flex items-center gap-2 rounded-2xl bg-[#071421] px-5 py-3 text-sm font-bold text-white disabled:opacity-50 cursor-pointer">
-              <Printer size={16} /> Print all {stickers.length} / Save as PDF
-            </button>
+            <div className="mt-5 flex flex-wrap justify-center gap-3">
+              <button type="button" disabled={!!saving} onClick={() => download(stickers, "home")} className="inline-flex items-center gap-2 rounded-2xl bg-[#071421] px-5 py-3 text-sm font-bold text-white disabled:opacity-50 cursor-pointer">
+                <Printer size={16} /> {saving === "home-all" ? "Making PDF…" : `Print all ${stickers.length} (A4 PDF)`}
+              </button>
+              {shopReady && (
+                <button type="button" disabled={!!saving} onClick={() => download(stickers, "shop")} className="inline-flex items-center gap-2 rounded-2xl border border-[#dbe2ec] px-5 py-3 text-sm font-semibold text-[#33405a] disabled:opacity-50 cursor-pointer">
+                  <Download size={16} /> {saving === "shop-all" ? "Making PDF…" : "File for a print shop"}
+                </button>
+              )}
+            </div>
+          )}
+          {order?.delivery === "digital" && (
+            <p className="mx-auto mt-4 max-w-lg text-xs leading-5 text-[#6b7a99]">
+              Printing at home: choose <b>100% or "Actual size"</b>, not "Fit to page". On plain paper, tape the sticker inside your windscreen facing out.
+            </p>
           )}
         </div>
 
@@ -213,7 +234,7 @@ export function ParkingTagOrderSuccess() {
                 <div key={s.id} className="rounded-3xl border border-[#e4e8f0] bg-white p-4 shadow-sm">
                   <div className="grid gap-4 sm:grid-cols-[220px_1fr] sm:items-center">
                     <div className="rounded-2xl bg-[#f6f8fb] p-2">
-                      {s.image ? <img src={s.image} alt={`Sticker ${s.id}`} className="w-full" /> : <div className="py-12 text-center text-xs text-[#8b95aa]">Loading…</div>}
+                      {s.image ? <img src={s.image} alt={`Sticker ${s.id}`} className="mx-auto max-h-52 w-full object-contain" /> : <div className="py-12 text-center text-xs text-[#8b95aa]">Loading…</div>}
                     </div>
                     <div>
                       <div className="text-sm font-bold text-[#0f1523]">
@@ -223,9 +244,14 @@ export function ParkingTagOrderSuccess() {
                         {waiting ? "Not set up yet" : s.live ? "Live. Scan it to see what others will see." : "Set up"}
                       </div>
                       <div className="mt-3 flex flex-wrap gap-2">
-                        <button type="button" disabled={!s.image} onClick={() => s.image && downloadDataUrl(s.image, `smart-parking-sticker-${s.id}.svg`)} className="inline-flex items-center gap-1.5 rounded-xl border border-[#dbe2ec] px-3 py-2 text-sm font-semibold text-[#33405a] disabled:opacity-50 cursor-pointer">
-                          <Download size={15} /> Download
+                        <button type="button" disabled={!!saving} onClick={() => download([s], "home")} className="inline-flex items-center gap-1.5 rounded-xl border border-[#dbe2ec] px-3 py-2 text-sm font-semibold text-[#33405a] disabled:opacity-50 cursor-pointer">
+                          <Printer size={15} /> {saving === `home-${s.id}` ? "Making PDF…" : "Print at home (PDF)"}
                         </button>
+                        {shopReady && stickers.length === 1 && (
+                          <button type="button" disabled={!!saving} onClick={() => download([s], "shop")} className="inline-flex items-center gap-1.5 rounded-xl border border-[#dbe2ec] px-3 py-2 text-sm font-semibold text-[#33405a] disabled:opacity-50 cursor-pointer">
+                            <Download size={15} /> {saving === `shop-${s.id}` ? "Making PDF…" : "File for a print shop"}
+                          </button>
+                        )}
                         {waiting && stickers.length > 1 && (
                           <>
                             <button type="button" onClick={() => setOpenForm(openForm === s.id ? "" : s.id)} className="inline-flex items-center gap-1.5 rounded-xl bg-[#00b968] px-3 py-2 text-sm font-bold text-white cursor-pointer">

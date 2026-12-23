@@ -119,12 +119,12 @@ Add that preview's address to `EXTRA_SITE_ORIGINS` under `vars` in `wrangler.jso
 ## Printed stock (batches)
 
 ```bash
-npm run batch -- --count 100 --name "Amazon Jan 2027" --channel amazon --theme physical --remote
+npm run batch -- --count 100 --name "Amazon Jan 2027" --channel amazon --theme lime --remote
 ```
 This saves 100 not-activated stickers to the live database and writes, in `batches/<batch-id>/`:
 - `stickers.csv`: sticker ID and QR link. Give this to your printer for variable-data QR printing.
-- `qr/<id>.svg`: one QR per sticker.
-- `print-sheet.html`: an A4 sheet of QRs for a quick test print.
+- `print-shop.pdf`: finished stickers, one per page, each with its own QR. Exact size, 3 mm bleed, CMYK. Send this to the printer.
+- `print-A4.pdf`: the same stickers on A4 at actual size, for a test on your own printer.
 
 Leave out `--remote` to try it on your local test database first. Ship posted website orders from this stock.
 

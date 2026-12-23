@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { ArrowLeft, Loader2, Minus, Plus, QrCode, ShieldCheck } from "lucide-react";
-import type { ParkingTheme } from "./parking";
 import { PHONE_COUNTRIES, getBrowserCountry, loadRazorpayCheckout, type PhoneCountryCode } from "./ParkingStickerBuilder";
 import {
+  TAG_DESIGNS,
   TAG_MAX_QUANTITY,
   TAG_ORDER_CONTACT_KEY,
   TAG_ORDER_PROOF_KEY,
@@ -11,6 +11,7 @@ import {
   buildStickerForUrl,
   tagDemoUrl,
   tagServiceReady,
+  type TagDesignTheme,
 } from "./tags";
 import { PARKING_ORDER_SUCCESS_ROUTE } from "../../utils/routes";
 import { trackMetaEvent, trackMetaPurchase } from "../../utils/metaPixel";
@@ -18,12 +19,6 @@ import { trackMetaEvent, trackMetaPurchase } from "../../utils/metaPixel";
 const SUPPORT_FORM_ENDPOINT =
   (import.meta.env.VITE_PARKING_REQUEST_FORM_ENDPOINT as string | undefined)?.trim() ||
   "https://formsubmit.co/ajax/richlifetools.support@gmail.com";
-
-const DESIGNS: { theme: ParkingTheme; label: string }[] = [
-  { theme: "dark", label: "Dark" },
-  { theme: "light", label: "Light" },
-  { theme: "physical", label: "Clean" },
-];
 
 const isEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
 const inputClass =
@@ -33,20 +28,20 @@ const flag = (code: string) => code.replace(/[A-Z]/g, (l) => String.fromCodePoin
 /** Buy-first checkout: design, quantity and delivery only. Sticker details are added at activation. */
 export function ParkingTagCheckout({ onBack }: { onBack: () => void }) {
   const navigate = useNavigate();
-  const [theme, setTheme] = useState<ParkingTheme>("dark");
+  const [theme, setTheme] = useState<TagDesignTheme>("lime");
   const [delivery, setDelivery] = useState<"digital" | "physical">("digital");
   const [quantity, setQuantity] = useState(1);
   const [email, setEmail] = useState("");
   const [phoneCountry, setPhoneCountry] = useState<PhoneCountryCode>(() => getBrowserCountry());
   const [phone, setPhone] = useState("");
   const [ship, setShip] = useState({ name: "", addressLine: "", pincode: "", city: "", state: "" });
-  const [previews, setPreviews] = useState<Partial<Record<ParkingTheme, string>>>({});
+  const [previews, setPreviews] = useState<Partial<Record<TagDesignTheme, string>>>({});
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<"" | "opening" | "confirming">("");
 
   useEffect(() => {
     let active = true;
-    Promise.all(DESIGNS.map(async ({ theme: t }) => [t, await buildStickerForUrl(tagDemoUrl(), t)] as const))
+    Promise.all(TAG_DESIGNS.map(async ({ theme: t }) => [t, await buildStickerForUrl(tagDemoUrl(), t)] as const))
       .then((entries) => active && setPreviews(Object.fromEntries(entries)))
       .catch(() => {});
     return () => {
@@ -81,7 +76,7 @@ export function ParkingTagCheckout({ onBack }: { onBack: () => void }) {
       paymentId,
       deliveryType: delivery,
       quantity: String(quantity),
-      design: DESIGNS.find((d) => d.theme === theme)?.label,
+      design: TAG_DESIGNS.find((d) => d.theme === theme)?.label,
       total: `₹${total}`,
       email: email.trim(),
       phone: fullPhone,
@@ -183,30 +178,31 @@ export function ParkingTagCheckout({ onBack }: { onBack: () => void }) {
         <div className="mt-8 grid gap-6 lg:grid-cols-[1.25fr_1fr]">
           <section className="rounded-3xl border border-[#e4e8f0] bg-white p-6 shadow-sm">
             <h2 className="text-lg font-bold text-[#0f1523]">1. Choose a design</h2>
-            <div className="mt-4 grid grid-cols-3 gap-3">
-              {DESIGNS.map((d) => (
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {TAG_DESIGNS.map((d) => (
                 <button
                   key={d.theme}
                   type="button"
                   onClick={() => setTheme(d.theme)}
                   className={`rounded-2xl border-2 p-2 text-left transition cursor-pointer ${theme === d.theme ? "border-[#00b968] bg-[#effcf5]" : "border-transparent bg-[#f6f8fb]"}`}
                 >
-                  <div className="aspect-[3/2] overflow-hidden rounded-xl bg-white">
+                  <div className="aspect-[3/2] overflow-hidden rounded-xl p-1">
                     {previews[d.theme] ? <img src={previews[d.theme]} alt={`${d.label} design`} className="h-full w-full object-contain" /> : null}
                   </div>
                   <div className="mt-2 text-sm font-semibold text-[#0f1523]">{d.label}</div>
+                  <div className="text-xs text-[#6b7a99]">{d.note}</div>
                 </button>
               ))}
             </div>
             <div className="mt-5 rounded-2xl bg-[#f6f8fb] p-4">
               {previews[theme] ? (
-                <img src={previews[theme]} alt="Selected sticker design with a sample QR" className="mx-auto w-full max-w-md" />
+                <img src={previews[theme]} alt="Selected sticker design with a sample QR" className={`mx-auto w-full ${theme === "bike" ? "max-w-[230px]" : "max-w-md"}`} />
               ) : (
                 <div className="py-16 text-center text-sm text-[#6b7a99]">Loading preview…</div>
               )}
               <p className="mt-3 flex items-start gap-2 text-xs leading-5 text-[#6b7a99]">
                 <QrCode size={16} className="mt-0.5 flex-shrink-0 text-[#00b968]" />
-                This preview has a sample QR. Scan it with your phone to see the page people get when they scan a real sticker. Your stickers get their own QR.
+                Actual size {TAG_DESIGNS.find((d) => d.theme === theme)?.size}. This preview has a sample QR. Scan it with your phone to see the page people get when they scan a real sticker. Your stickers get their own QR.
               </p>
             </div>
           </section>

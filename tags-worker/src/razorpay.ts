@@ -1,5 +1,8 @@
 import { cleanEmail, cleanPhone, hmacSha256Hex, timingSafeEqualStr } from "./util";
 
+/** Ticket designs, then the first designs (kept so older orders still load). */
+const THEMES = ["lime", "white", "green", "bike", "dark", "light", "physical"];
+
 /** Price per sticker in paise. Must match api/razorpay/tag-create-order.ts on the website. */
 export const UNIT_PRICE = { digital: 9900, physical: 39900 } as const;
 export const MAX_QUANTITY = 50;
@@ -88,7 +91,7 @@ export const loadPaidTagOrder = async (orderId: string, paymentId: string, creds
     orderId,
     paymentId,
     delivery,
-    theme: ["dark", "light", "physical"].includes(notes.theme) ? notes.theme : "dark",
+    theme: THEMES.includes(notes.theme) ? notes.theme : "lime",
     quantity,
     amount: order.amount,
     buyerPhone: cleanPhone(notes.phone),
