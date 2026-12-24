@@ -16,9 +16,10 @@ import {
   startSession,
 } from "./auth";
 import admin, { adminAccess } from "./admin";
-import { createDb, SCAN_ACTIONS, type Db, type ScanAction, type Tag, type TagDetails, type User } from "./db";
+import { createDb, SCAN_ACTIONS, type Db, type ScanAction, type Tag, type TagDetails, type TagPayment, type User } from "./db";
 import type { Env } from "./env";
-import { checkPaymentSignature, loadPaidTagOrder, NotATagOrder, verifyTagOrderPayment, type VerifiedTagOrder } from "./razorpay";
+import { canPay, freeState, freeUntil } from "./free-period";
+import { checkPaymentSignature, createKeepOrder, findKeepPayment, loadPaidTagOrder, NotATagOrder, NotFoundAtRazorpay, verifyTagOrderPayment, type VerifiedTagOrder } from "./razorpay";
 import {
   activationToken,
   cleanEmail,
@@ -30,7 +31,7 @@ import {
   timingSafeEqualStr,
   transferToken,
 } from "./util";
-import { acceptTransferPage, accountMessagePage, activatePage, dashboardPage, editPage, loginPage } from "./account-views";
+import { acceptTransferPage, accountMessagePage, activatePage, dashboardPage, editPage, loginPage, payPage } from "./account-views";
 import { messagePage as scanMessagePage, notActivatedPage, scanPage } from "./views";
 
 type Ctx = Context<Env>;
@@ -46,6 +47,15 @@ const loginRedirect = (c: Ctx) => {
   const url = new URL(c.req.url);
   return c.redirect(`/login?next=${encodeURIComponent(url.pathname + url.search)}`);
 };
+
+// The payment page only: Razorpay's bank pop-ups must be able to report back, and it checks which site opened it.
+// Registered before secureHeaders so these win.
+app.use(`/dashboard/:id{${TAG_ID_PATTERN}}/pay`, async (c, next) => {
+  await next();
+  c.header("Cross-Origin-Opener-Policy", "unsafe-none");
+  c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+  c.header("Cache-Control", "no-store");
+});
 
 // "same-origin" keeps private links out of other sites' logs, while letting browsers send the
 // Origin header on our own forms (with "no-referrer" they send "null", which older phones need).
@@ -118,7 +128,7 @@ app.get(`/:id{${TAG_ID_PATTERN}}`, async (c) => {
     return c.html(messagePage(c, "Sticker not found", "This QR code isn't linked to a Smart Parking Sticker."), 404);
   }
   if (tag.blocked_at) return c.html(messagePage(c, "This sticker isn't in use", "It has been turned off. If you bought it, please contact the seller or RichLifeTools support."), 410);
-  if (tag.status === "unactivated") return c.html(notActivatedPage(tag.id, c.env.ACCOUNT_ORIGIN));
+  if (tag.status === "unactivated") return c.html(notActivatedPage(tag.id, c.env.ACCOUNT_ORIGIN, await db(c).freeTerms(tag)));
   if (tag.status !== "active") {
     return c.html(
       messagePage(c, "This sticker is turned off", "The owner has turned off this sticker, so no contact details are shown."),
@@ -126,7 +136,7 @@ app.get(`/:id{${TAG_ID_PATTERN}}`, async (c) => {
     );
   }
   c.executionCtx.waitUntil(db(c).logScan(tag.id, "view").catch(() => {}));
-  return c.html(scanPage(tag, c.env.SITE_ORIGIN));
+  return c.html(scanPage(tag, c.env.SITE_ORIGIN, { paused: freeState(tag) === "ended" ? `${c.env.ACCOUNT_ORIGIN}/dashboard/${tag.id}/pay` : undefined }));
 });
 
 // Taps on the scan page buttons (sent with navigator.sendBeacon). No personal data stored.
@@ -196,6 +206,15 @@ const saveOrder = (c: Ctx, verified: VerifiedTagOrder) =>
     verified.delivery === "digital" ? verified.quantity : 0
   );
 
+/** Checks with Razorpay that a saved order is paid, and records it. Safe to call again. */
+const settleKeepPayment = async (c: Ctx, saved: TagPayment) => {
+  if (saved.paid_at) return true;
+  const paymentId = await findKeepPayment(saved, razorpayCreds(c));
+  if (!paymentId) return false;
+  await db(c).markTagPaid(saved, paymentId);
+  return true;
+};
+
 // Razorpay calls this after every payment, so an order is saved even if the buyer closes the
 // tab before the order page loads. A 5xx answer makes Razorpay try again later.
 app.post("/api/razorpay/webhook", async (c) => {
@@ -216,6 +235,12 @@ app.post("/api/razorpay/webhook", async (c) => {
     return c.json({ ignored: true });
   }
   try {
+    // A payment to keep a free sticker?
+    const keep = await db(c).tagPaymentByOrder(String(payment.order_id));
+    if (keep) {
+      if (!keep.paid_at && !(await settleKeepPayment(c, keep))) return c.json({ error: "Payment isn't captured yet." }, 500);
+      return c.json({ ok: true });
+    }
     await saveOrder(c, await loadPaidTagOrder(String(payment.order_id), String(payment.id), razorpayCreds(c)));
     return c.json({ ok: true });
   } catch (error) {
@@ -459,7 +484,7 @@ app.get(`/activate/:id{${TAG_ID_PATTERN}}`, async (c) => {
   const token = c.req.query("t") ?? "";
   const { tag, page } = await activationGate(c, user, token);
   if (!tag) return page;
-  return c.html(activatePage(user, tag.id, blankDetails(user), { siteOrigin: c.env.SITE_ORIGIN, token }));
+  return c.html(activatePage(user, tag.id, blankDetails(user), { siteOrigin: c.env.SITE_ORIGIN, token, terms: await db(c).freeTerms(tag), given: tag }));
 });
 
 app.post(`/activate/:id{${TAG_ID_PATTERN}}`, async (c) => {
@@ -471,10 +496,13 @@ app.post(`/activate/:id{${TAG_ID_PATTERN}}`, async (c) => {
   if (!tag) return page;
 
   const { details, errors } = readDetails(f);
+  const terms = await db(c).freeTerms(tag);
+  // Nobody is held to a price or period they weren't shown.
+  if (terms && f.terms !== `${terms.months}:${terms.price}`) errors.push("The free period or price changed while this page was open. Check it below, then activate.");
   if (errors.length) {
-    return c.html(activatePage(user, tag.id, details, { siteOrigin: c.env.SITE_ORIGIN, token, flash: { kind: "err", text: errors.join(" ") } }), 400);
+    return c.html(activatePage(user, tag.id, details, { siteOrigin: c.env.SITE_ORIGIN, token, flash: { kind: "err", text: errors.join(" ") }, terms, given: tag }), 400);
   }
-  if (!(await db(c).activateTag(tag.id, user.id, details))) {
+  if (!(await db(c).activateTag(tag.id, user.id, details, terms ? { until: freeUntil(Date.now(), terms.months), price: terms.price } : undefined))) {
     return c.html(messagePage(c, "Already activated", "Someone activated this sticker a moment ago."), 409);
   }
   return c.redirect(`/dashboard/${tag.id}?activated=1`);
@@ -580,6 +608,8 @@ app.get(`/dashboard/:id{${TAG_ID_PATTERN}}`, (c) => {
       ? { kind: "ok" as const, text: "Your sticker is active. Scan it to see what others will see." }
       : "saved" in q
         ? { kind: "ok" as const, text: "Saved. Your scan page is updated." }
+        : "paid" in q
+          ? { kind: "ok" as const, text: "Payment received. Your sticker has no end date now." }
         : "cancelled" in q
           ? { kind: "ok" as const, text: "Links cancelled. Any share or transfer link you sent for this sticker no longer works." }
           : undefined;
@@ -610,6 +640,59 @@ app.post(`/dashboard/:id{${TAG_ID_PATTERN}}/cancel-links`, async (c) => {
   return c.redirect(`/dashboard/${tag.id}?cancelled=1`);
 });
 
+// ------------------------------------------------------------------ pay once to keep a free sticker
+
+app.get(`/dashboard/:id{${TAG_ID_PATTERN}}/pay`, async (c) => {
+  const { user, tag } = await ownedTag(c);
+  if (!user || !tag) return renderEdit(c);
+  if (tag.blocked_at || tag.status === "unactivated" || !canPay(tag)) return c.redirect(`/dashboard/${tag.id}`);
+  return c.html(payPage(user, tag, { siteOrigin: c.env.SITE_ORIGIN, keyId: c.env.RAZORPAY_KEY_ID }));
+});
+
+app.post(`/dashboard/:id{${TAG_ID_PATTERN}}/pay/order`, async (c) => {
+  const { user, tag } = await ownedTag(c);
+  if (!user) return c.json({ error: "Please sign in again." }, 401);
+  if (!tag) return c.json({ error: "This sticker isn't in your account." }, 404);
+  if (tag.paid_at) return c.json({ paid: true });
+  if (tag.blocked_at || !canPay(tag) || !tag.keep_price) return c.json({ error: "There's nothing to pay for this sticker." }, 409);
+  try {
+    const d = db(c);
+    let saved = await d.tagPayment(tag.id);
+    let gone = false;
+    if (saved) {
+      try {
+        // Also fixes a payment whose confirmation never reached us.
+        if (await settleKeepPayment(c, saved)) return c.json({ paid: true });
+      } catch (error) {
+        if (!(error instanceof NotFoundAtRazorpay)) throw error;
+        gone = true;
+      }
+    }
+    if (!saved || gone) {
+      saved = await d.saveTagOrder(tag.id, await createKeepOrder(tag.id, tag.keep_price, razorpayCreds(c)), tag.keep_price, saved?.order_id);
+    }
+    return c.json({ orderId: saved.order_id, amount: saved.amount });
+  } catch (error) {
+    console.error("Couldn't start payment", tag.id, error);
+    return c.json({ error: "Couldn't start the payment. Please try again in a moment." }, 502);
+  }
+});
+
+app.post(`/dashboard/:id{${TAG_ID_PATTERN}}/pay/confirm`, async (c) => {
+  const { user, tag } = await ownedTag(c);
+  if (!user || !tag) return renderEdit(c);
+  const f = await c.req.parseBody();
+  const saved = await db(c).tagPayment(tag.id);
+  const proof = { orderId: String(f.razorpay_order_id ?? ""), paymentId: String(f.razorpay_payment_id ?? ""), signature: String(f.razorpay_signature ?? "") };
+  if (!saved || saved.order_id !== proof.orderId || !(await checkPaymentSignature(proof, c.env.RAZORPAY_KEY_SECRET))) {
+    return c.html(messagePage(c, "Payment details don't match", "We couldn't match this payment to your sticker. If money left your account, contact support with your payment ID.", { href: `/dashboard/${tag.id}`, label: "Back to sticker" }), 400);
+  }
+  const paid = await settleKeepPayment(c, saved).catch((error) => (console.error("Confirm failed", saved.order_id, error), false));
+  if (paid) return c.redirect(`/dashboard/${tag.id}?paid=1`);
+  // Razorpay sometimes needs a minute. The webhook records the payment when it's ready.
+  return c.html(messagePage(c, "Your payment is being confirmed", "This usually takes under a minute, and you don't need to pay again. Your sticker updates by itself.", { href: `/dashboard/${tag.id}`, label: "Back to sticker" }), 202);
+});
+
 // ------------------------------------------------------------------ transfer to someone else
 
 const transferGate = async (c: Ctx, user: User, token: string) => {
@@ -636,7 +719,7 @@ app.get(`/transfer/:id{${TAG_ID_PATTERN}}`, async (c) => {
   const token = c.req.query("t") ?? "";
   const { tag, page } = await transferGate(c, user, token);
   if (!tag) return page;
-  return c.html(acceptTransferPage(user, tag.id, token, c.env.SITE_ORIGIN));
+  return c.html(acceptTransferPage(user, tag.id, token, c.env.SITE_ORIGIN, tag));
 });
 
 app.post(`/transfer/:id{${TAG_ID_PATTERN}}`, async (c) => {

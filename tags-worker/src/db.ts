@@ -1,4 +1,5 @@
 // The only file that talks to D1. Moving to another database means rewriting this file.
+import type { Terms } from "./free-period";
 import { now, randomId } from "./util";
 
 export type User = { id: string; google_sub: string; email: string; name: string | null };
@@ -28,6 +29,10 @@ export type Tag = {
   activated_at: number | null;
   /** Turned off by the admin team. Missing until migration 0002 has run. */
   blocked_at?: number | null;
+  /** Free giveaway stickers: end of the free period, price to keep it, when it was paid. Missing until migration 0003 has run. */
+  free_until?: number | null;
+  keep_price?: number;
+  paid_at?: number | null;
   created_at: number;
   updated_at: number;
 };
@@ -58,6 +63,8 @@ export type Order = {
   open_activation: number;
   created_at: number;
 };
+
+export type TagPayment = { tag_id: string; order_id: string; amount: number; payment_id: string | null; created_at: number; paid_at: number | null };
 
 export type OrderSummary = Order & { total: number; set_up: number };
 
@@ -266,19 +273,26 @@ export const createDb = (db: D1Database) => ({
     return results;
   },
 
+  /** The offer on a sticker nobody has activated yet, or null if it has no end date. */
+  async freeTerms(tag: Tag): Promise<Terms | null> {
+    if (!tag.batch_id || tag.free_until || tag.paid_at) return null;
+    const batch = await db.prepare("SELECT * FROM batches WHERE id = ?").bind(tag.batch_id).first<{ free_months?: number; keep_price?: number }>();
+    return batch?.free_months && batch.keep_price ? { months: batch.free_months, price: batch.keep_price } : null;
+  },
+
   /**
    * Atomically sets up a sticker. Fails if someone else set it up first, or if it now belongs to
    * someone else. ownerId is null when the buyer sets it up on the order page without signing in.
    */
-  async activateTag(tagId: string, ownerId: string | null, d: TagDetails) {
+  async activateTag(tagId: string, ownerId: string | null, d: TagDetails, free?: { until: number; price: number }) {
     const ts = now();
     const result = await db
       .prepare(
         `UPDATE tags SET ${DETAIL_COLUMNS}, owner_id = COALESCE(?, owner_id), status = 'active',
-           token_version = token_version + 1, activated_at = ?, updated_at = ?
+           token_version = token_version + 1, activated_at = ?, updated_at = ?${free ? ", free_until = ?, keep_price = ?" : ""}
          WHERE id = ? AND status = 'unactivated' AND (owner_id IS NULL OR owner_id = ?)`
       )
-      .bind(...detailValues(d), ownerId, ts, ts, tagId, ownerId)
+      .bind(...detailValues(d), ownerId, ts, ts, ...(free ? [free.until, free.price] : []), tagId, ownerId)
       .run();
     return result.meta.changes === 1;
   },
@@ -323,6 +337,39 @@ export const createDb = (db: D1Database) => ({
       .bind(status, now(), tagId, ownerId)
       .run();
     return result.meta.changes === 1;
+  },
+
+  // ---------- paying to keep a free sticker ----------
+  async tagPayment(tagId: string) {
+    return db.prepare("SELECT * FROM tag_payments WHERE tag_id = ?").bind(tagId).first<TagPayment>();
+  },
+  /** Null for every other kind of order, and before migration 0003 has run. Other errors are thrown so Razorpay retries. */
+  async tagPaymentByOrder(orderId: string) {
+    try {
+      return await db.prepare("SELECT * FROM tag_payments WHERE order_id = ?").bind(orderId).first<TagPayment>();
+    } catch (error) {
+      if (/no such table/i.test(String(error))) return null;
+      throw error;
+    }
+  },
+  /** Saves the order for a sticker. If two taps race, the first one wins and both get the same order. */
+  async saveTagOrder(tagId: string, orderId: string, amount: number, replaces?: string) {
+    await db
+      .prepare(
+        `INSERT INTO tag_payments (tag_id, order_id, amount, created_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (tag_id) DO UPDATE SET order_id = ?2, amount = ?3, created_at = ?4 WHERE paid_at IS NULL AND order_id = ?5`
+      )
+      .bind(tagId, orderId, amount, now(), replaces ?? "")
+      .run();
+    return (await this.tagPayment(tagId))!;
+  },
+  /** Safe to call more than once for the same payment. */
+  async markTagPaid(p: TagPayment, paymentId: string) {
+    const ts = now();
+    await db.batch([
+      db.prepare("UPDATE tag_payments SET payment_id = ?, paid_at = ? WHERE order_id = ? AND paid_at IS NULL").bind(paymentId, ts, p.order_id),
+      db.prepare("UPDATE tags SET paid_at = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL").bind(ts, ts, p.tag_id),
+    ]);
   },
 
   // ---------- scans ----------

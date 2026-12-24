@@ -24,9 +24,13 @@ export type Batch = {
   sold: number;
   returned: number;
   created_by: string;
+  free_months: number;
+  keep_price: number;
 };
-export type BatchStats = Batch & { activated: number; blocked: number; received: number; counted: number; earned: number; due: number };
-export type BatchInput = Pick<Batch, "name" | "contact_name" | "contact_phone" | "note" | "customer_price" | "my_price">;
+type BatchCounts = { activated: number; blocked: number; received: number; on_free: number; kept: number; ended: number; kept_amount: number };
+export type KeepPayment = { tag_id: string; amount: number; payment_id: string; paid_at: number };
+export type BatchStats = Batch & BatchCounts & { counted: number; earned: number; due: number };
+export type BatchInput = Pick<Batch, "name" | "contact_name" | "contact_phone" | "note" | "customer_price" | "my_price" | "free_months" | "keep_price">;
 export type Payment = { id: number; batch_id: string; amount: number; note: string; created_by: string; created_at: number; cancelled_at: number | null };
 export type Staff = { email: string; role: "admin" | "manager"; can_create: number; can_money: number; can_stickers: number; added_by: string; created_at: number };
 export type AdminOrder = { id: string; payment_id: string; delivery: string; theme: string; quantity: number; amount: number; buyer_phone: string; created_at: number; emails: string | null; set_up: number; total: number };
@@ -35,7 +39,7 @@ export type AdminTag = Tag & { blocked_at: number | null };
 // An owner or a setup date means someone activated it, even if it was handed on and is waiting for the new owner.
 const ACTIVATED = "(tags.owner_id IS NOT NULL OR tags.activated_at IS NOT NULL)";
 
-const withMoney = (b: Batch & { activated: number; blocked: number; received: number }): BatchStats => {
+const withMoney = (b: Batch & BatchCounts): BatchStats => {
   const rule = saleRule(b.channel);
   const counted = rule === "report" ? Math.max(0, b.sold - b.returned) : rule === "activation" ? b.activated : rule === "upfront" ? b.quantity : 0;
   const earned = counted * b.my_price;
@@ -45,7 +49,11 @@ const withMoney = (b: Batch & { activated: number; blocked: number; received: nu
 const BATCH_SELECT = `SELECT batches.*,
   (SELECT COUNT(*) FROM tags WHERE tags.batch_id = batches.id AND ${ACTIVATED}) AS activated,
   (SELECT COUNT(*) FROM tags WHERE tags.batch_id = batches.id AND tags.blocked_at IS NOT NULL) AS blocked,
-  (SELECT COALESCE(SUM(amount), 0) FROM batch_payments WHERE batch_id = batches.id AND cancelled_at IS NULL) AS received
+  (SELECT COALESCE(SUM(amount), 0) FROM batch_payments WHERE batch_id = batches.id AND cancelled_at IS NULL) AS received,
+  (SELECT COUNT(*) FROM tags WHERE tags.batch_id = batches.id AND free_until > unixepoch() * 1000 AND paid_at IS NULL) AS on_free,
+  (SELECT COUNT(*) FROM tags WHERE tags.batch_id = batches.id AND free_until <= unixepoch() * 1000 AND paid_at IS NULL) AS ended,
+  (SELECT COUNT(*) FROM tags WHERE tags.batch_id = batches.id AND paid_at IS NOT NULL) AS kept,
+  (SELECT COALESCE(SUM(p.amount), 0) FROM tag_payments p JOIN tags t ON t.id = p.tag_id WHERE t.batch_id = batches.id AND p.paid_at IS NOT NULL) AS kept_amount
   FROM batches`;
 
 export const createAdminDb = (db: D1Database) => ({
@@ -78,7 +86,7 @@ export const createAdminDb = (db: D1Database) => ({
 
   // ---------- summary ----------
   async totals(monthStart: number) {
-    const [tags, orders, received] = await db.batch<Record<string, number>>([
+    const [tags, orders, received, kept] = await db.batch<Record<string, number>>([
       db
         .prepare(
           `SELECT COUNT(*) AS total, COALESCE(SUM(${ACTIVATED}), 0) AS activated,
@@ -97,8 +105,9 @@ export const createAdminDb = (db: D1Database) => ({
         )
         .bind(monthStart),
       db.prepare("SELECT COALESCE(SUM(amount), 0) AS month FROM batch_payments WHERE cancelled_at IS NULL AND created_at >= ?").bind(monthStart),
+      db.prepare("SELECT COALESCE(SUM(amount), 0) AS total, COALESCE(SUM(CASE WHEN paid_at >= ? THEN amount END), 0) AS month FROM tag_payments WHERE paid_at IS NOT NULL").bind(monthStart),
     ]);
-    return { tags: tags.results[0], orders: orders.results[0], receivedMonth: received.results[0].month };
+    return { tags: tags.results[0], orders: orders.results[0], receivedMonth: received.results[0].month, kept: kept.results[0] };
   },
   async listOrders(limit: number, offset: number) {
     const { results } = await db
@@ -115,11 +124,11 @@ export const createAdminDb = (db: D1Database) => ({
 
   // ---------- batches ----------
   async listBatches() {
-    const { results } = await db.prepare(`${BATCH_SELECT} ORDER BY batches.created_at DESC`).all<Batch & { activated: number; blocked: number; received: number }>();
+    const { results } = await db.prepare(`${BATCH_SELECT} ORDER BY batches.created_at DESC`).all<Batch & BatchCounts>();
     return results.map(withMoney);
   },
   async getBatch(id: string) {
-    const row = await db.prepare(`${BATCH_SELECT} WHERE batches.id = ?`).bind(id).first<Batch & { activated: number; blocked: number; received: number }>();
+    const row = await db.prepare(`${BATCH_SELECT} WHERE batches.id = ?`).bind(id).first<Batch & BatchCounts>();
     return row ? withMoney(row) : null;
   },
   /** Saves the batch and all its stickers together, or nothing. */
@@ -131,10 +140,10 @@ export const createAdminDb = (db: D1Database) => ({
     await db.batch([
       db
         .prepare(
-          `INSERT INTO batches (id, name, channel, theme, quantity, created_at, contact_name, contact_phone, note, customer_price, my_price, created_by)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO batches (id, name, channel, theme, quantity, created_at, contact_name, contact_phone, note, customer_price, my_price, created_by, free_months, keep_price)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
-        .bind(id, input.name, input.channel, input.theme, input.quantity, ts, input.contact_name, input.contact_phone, input.note, input.customer_price, input.my_price, input.created_by),
+        .bind(id, input.name, input.channel, input.theme, input.quantity, ts, input.contact_name, input.contact_phone, input.note, input.customer_price, input.my_price, input.created_by, input.free_months, input.keep_price),
       // One statement for any size: the IDs travel as a JSON list.
       db
         .prepare("INSERT INTO tags (id, batch_id, theme, created_at, updated_at) SELECT value, ?, ?, ?, ? FROM json_each(?)")
@@ -145,9 +154,9 @@ export const createAdminDb = (db: D1Database) => ({
   async updateBatch(id: string, input: BatchInput, money: boolean) {
     await db
       .prepare(
-        `UPDATE batches SET name = ?, contact_name = ?, contact_phone = ?, note = ?${money ? ", customer_price = ?, my_price = ?" : ""} WHERE id = ?`
+        `UPDATE batches SET name = ?, contact_name = ?, contact_phone = ?, note = ?${money ? ", customer_price = ?, my_price = ?, free_months = ?, keep_price = ?" : ""} WHERE id = ?`
       )
-      .bind(input.name, input.contact_name, input.contact_phone, input.note, ...(money ? [input.customer_price, input.my_price] : []), id)
+      .bind(input.name, input.contact_name, input.contact_phone, input.note, ...(money ? [input.customer_price, input.my_price, input.free_months, input.keep_price] : []), id)
       .run();
   },
   async setSold(id: string, sold: number, returned: number) {
@@ -180,6 +189,15 @@ export const createAdminDb = (db: D1Database) => ({
   },
   async listPayments(batchId: string) {
     return (await db.prepare("SELECT * FROM batch_payments WHERE batch_id = ? ORDER BY id DESC").bind(batchId).all<Payment>()).results;
+  },
+  /** Customers who paid to keep a free sticker from this batch. */
+  async listKept(batchId: string) {
+    return (
+      await db
+        .prepare("SELECT p.tag_id, p.amount, p.payment_id, p.paid_at FROM tag_payments p JOIN tags t ON t.id = p.tag_id WHERE t.batch_id = ? AND p.paid_at IS NOT NULL ORDER BY p.paid_at DESC LIMIT 100")
+        .bind(batchId)
+        .all<KeepPayment>()
+    ).results;
   },
   async addPayment(batchId: string, amount: number, note: string, by: string) {
     await db.prepare("INSERT INTO batch_payments (batch_id, amount, note, created_by, created_at) VALUES (?, ?, ?, ?, ?)").bind(batchId, amount, note, by, now()).run();

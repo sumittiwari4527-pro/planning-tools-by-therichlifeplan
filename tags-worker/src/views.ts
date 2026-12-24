@@ -1,5 +1,6 @@
 import { html, raw } from "hono/html";
 import type { Tag, TagDetails } from "./db";
+import { monthsText, rupees, type Terms } from "./free-period";
 import { whatsappDigits } from "./util";
 
 const STYLE = raw(`<style>
@@ -54,14 +55,14 @@ export const ICON = {
 
 // ---------------------------------------------------------------- scan page
 
-export const scanPage = (tag: Tag | (TagDetails & { id: string }), siteOrigin: string, opts: { demo?: boolean } = {}) => {
+export const scanPage = (tag: Tag | (TagDetails & { id: string }), siteOrigin: string, opts: { demo?: boolean; /** Free period over and not paid: only the emergency contact stays. */ paused?: string } = {}) => {
   const waNumber = whatsappDigits(tag.whatsapp_phone || tag.phone);
   const waText = encodeURIComponent(
     `Hi, I scanned the Smart Parking Sticker on your vehicle ${tag.vehicle_no}. `
   );
-  const showCall = tag.show_call && tag.phone;
-  const showWa = tag.whatsapp_enabled && waNumber;
-  const showEmail = tag.show_email && tag.email;
+  const showCall = !opts.paused && tag.show_call && tag.phone;
+  const showWa = !opts.paused && tag.whatsapp_enabled && waNumber;
+  const showEmail = !opts.paused && tag.show_email && tag.email;
   const showEmergency = tag.emergency_enabled && tag.emergency_phone;
   const nothingToShow = !showCall && !showWa && !showEmail && !showEmergency;
 
@@ -71,7 +72,7 @@ export const scanPage = (tag: Tag | (TagDetails & { id: string }), siteOrigin: s
       <div class="card">
         <div class="hero">
           ${brand}
-          <h1>Please contact the owner</h1>
+          <h1>${opts.paused ? "Contact options are paused" : "Please contact the owner"}</h1>
           <p>${opts.demo ? "This is a sample. Real stickers show the owner's own details." : "This vehicle has a Smart Parking Sticker."}</p>
         </div>
         <div class="body">
@@ -91,7 +92,10 @@ export const scanPage = (tag: Tag | (TagDetails & { id: string }), siteOrigin: s
           ${showEmail
             ? html`<a class="btn btn-line" data-action="email" href="mailto:${tag.email}?subject=${encodeURIComponent(`About your vehicle ${tag.vehicle_no}`)}">${ICON.mail} Email owner</a>`
             : ""}
-          ${nothingToShow
+          ${opts.paused
+            ? html`<div class="box note" style="font-size:15px">The owner can't be contacted through this sticker right now.${showEmergency ? " For an accident or injury, use the emergency contact below." : ""}<br /><br /><b>Is this your sticker?</b> Your free period has ended. <a href="${opts.paused}" style="color:var(--green-dark);font-weight:700">Sign in to turn it back on</a></div>`
+            : ""}
+          ${nothingToShow && !opts.paused
             ? html`<div class="box note">The owner hasn't added a way to contact them yet.</div>`
             : ""}
           ${showEmergency
@@ -118,7 +122,7 @@ export const scanPage = (tag: Tag | (TagDetails & { id: string }), siteOrigin: s
   );
 };
 
-export const notActivatedPage = (tagId: string, accountOrigin: string) =>
+export const notActivatedPage = (tagId: string, accountOrigin: string, terms: Terms | null = null) =>
   layout(
     "Sticker not set up yet",
     html`<main class="wrap">
@@ -126,6 +130,7 @@ export const notActivatedPage = (tagId: string, accountOrigin: string) =>
         <div class="hero">${brand}<h1>This sticker isn't set up yet</h1><p>The owner hasn't added their contact details.</p></div>
         <div class="body">
           <p class="note" style="font-size:15px;margin:0">Is this your sticker? Set it up in under a minute: sign in with Google and add your vehicle number and phone.</p>
+          ${terms ? html`<div class="box note" style="font-size:15px;color:var(--ink)"><b>Free for ${monthsText(terms.months)}</b>, then ${rupees(terms.price)} once to keep using it. You don't pay anything now.</div>` : ""}
           <a class="btn btn-green" href="${accountOrigin}/activate/${tagId}">Activate this sticker</a>
         </div>
       </div>

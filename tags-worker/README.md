@@ -181,3 +181,11 @@ Setup, once:
 Who can do what: the **owner** does everything; an **admin** does everything except manage admins; a **manager** sees batches and finds stickers, plus whichever of "create stickers", "see money" and "turn stickers off" are switched on. Access is checked in the database on every request.
 
 When a sticker counts as sold: website = paid orders; Amazon = sold minus returned, typed in from Amazon's reports; shop = when a customer activates it; society and other = the whole batch at once; free and website stock = never. `my_price` is what we receive per sticker. Amounts are in paise.
+
+### Free stickers with an end date
+
+Free giveaway batches have a free period and a price, both typed in when the batch is created (`batches.free_months`, `batches.keep_price`). Activating a sticker copies them to the sticker (`tags.free_until`, `tags.keep_price`), so editing the batch only affects later activations. The rules are in `src/free-period.ts`: free period, then 7 extra days, then Call, WhatsApp and Email pause and only the emergency contact stays.
+
+The owner pays at `/dashboard/<id>/pay`. Each sticker has one Razorpay order (`tag_payments`), so it can't be paid twice. The payment is recorded when the payment window closes, by the webhook, or on the next tap of Pay, whichever comes first.
+
+Needs `npm run db:migrate:remote` (0003). Until it runs, `/admin` is unavailable and everything else works as before.

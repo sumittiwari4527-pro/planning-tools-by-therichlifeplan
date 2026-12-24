@@ -7,12 +7,13 @@ import { HTTPException } from "hono/http-exception";
 import { accountMessagePage } from "./account-views";
 import { CHANNELS, createAdminDb, saleRule, type Channel } from "./admin-db";
 import {
-  adminHomePage, batchesPage, batchPage, newBatchPage, ordersPage, rupees, stickersPage, teamPage,
+  adminHomePage, batchesPage, batchPage, newBatchPage, ordersPage, stickersPage, teamPage,
   type Access, type BatchForm, type Page,
 } from "./admin-views";
 import { currentUser } from "./auth";
 import { createDb, type User } from "./db";
 import type { Bindings, Env } from "./env";
+import { rupees } from "./free-period";
 import { cleanEmail, cleanPhone, cleanText, TAG_ID_PATTERN } from "./util";
 
 type AdminEnv = Env & { Variables: { user: User; access: Access } };
@@ -99,18 +100,28 @@ const whole = (value: string | undefined, min: number, max: number) => {
   const n = /^\d{1,6}$/.test((value ?? "").trim()) ? Number(value) : NaN;
   return n >= min && n <= max ? n : null;
 };
-const readBatch = (f: BatchForm, money: boolean) => {
+const FREE_MONTHS = ["0", "1", "2", "3", "6", "12"];
+const readBatch = (f: BatchForm, money: boolean, channel: string) => {
   const errors: string[] = [];
   const customer = money ? paise(f.customer_price, 100_000) : 0;
   const mine = money ? paise(f.my_price, 100_000) : 0;
   if (customer === null || mine === null) errors.push("Prices must be rupee amounts, such as 199 or 149.50.");
+  let months = 0;
+  let keep = 0;
+  if (channel === "free" && money) {
+    if (!FREE_MONTHS.includes(f.free_months)) errors.push("Choose how long the stickers are free.");
+    months = Number(f.free_months) || 0;
+    const price = paise(f.keep_price, 100_000);
+    if (months && (!price || price < 100)) errors.push("Enter the price after the free period, at least ₹1.");
+    keep = months ? price ?? 0 : 0;
+  }
   const name = cleanText(f.name, 80);
   if (name.length < 2) errors.push("Give the batch a name.");
   const phone = cleanPhone(f.contact_phone);
   if ((f.contact_phone ?? "").trim() && !phone) errors.push("Their phone number doesn't look right.");
   return {
     errors,
-    input: { name, contact_name: cleanText(f.contact_name, 80), contact_phone: phone, note: cleanText(f.note, 300), customer_price: customer ?? 0, my_price: mine ?? 0 },
+    input: { name, contact_name: cleanText(f.contact_name, 80), contact_phone: phone, note: cleanText(f.note, 300), customer_price: customer ?? 0, my_price: mine ?? 0, free_months: months, keep_price: keep },
   };
 };
 
@@ -135,7 +146,8 @@ admin.get("/batches/new", need("create"), (c) => c.html(newBatchPage(view(c))));
 
 admin.post("/batches", need("create"), async (c) => {
   const f = await formOf(c);
-  const { errors, input } = readBatch(f, c.get("access").money);
+  const { errors, input } = readBatch(f, c.get("access").money, f.channel);
+  if (f.channel === "free" && !c.get("access").money) errors.unshift("Free giveaway stickers need someone with money access, because they set a price.");
   const quantity = whole(f.quantity, 1, 500);
   if (!CHANNELS.includes(f.channel as Channel)) errors.unshift("Choose where the stickers are going.");
   if (quantity === null) errors.push("Enter a quantity from 1 to 500.");
@@ -153,21 +165,23 @@ const noBatch = (c: Ctx) => c.html(message(c, "Batch not found", "It may have be
 const renderBatch = async (c: Ctx, err?: string) => {
   const b = await loadBatch(c);
   if (!b) return noBatch(c);
-  const [payments, tags] = await Promise.all([c.get("access").money ? adb(c).listPayments(b.id) : [], adb(c).batchTags(b.id)]);
+  const money = c.get("access").money;
+  const [payments, tags, kept] = await Promise.all([money ? adb(c).listPayments(b.id) : [], adb(c).batchTags(b.id), money && b.kept ? adb(c).listKept(b.id) : []]);
   // After "#", so a long list of sticker IDs never reaches a server log or hits a length limit.
   const printUrl = `${c.env.SITE_ORIGIN}/parking/sticker#batch=1&theme=${b.theme}&tag=${tags.filter((t) => !t.blocked_at).map((t) => t.id).join(",")}`;
-  return c.html(batchPage(view(c, err), b, payments, printUrl), err ? 400 : 200);
+  return c.html(batchPage(view(c, err), b, payments, printUrl, kept), err ? 400 : 200);
 };
 admin.get("/batches/:id", (c) => renderBatch(c));
 
 admin.post("/batches/:id", need("create"), async (c) => {
   const b = await loadBatch(c);
   if (!b) return noBatch(c);
-  const money = c.get("access").money && saleRule(b.channel) !== "none";
-  const { errors, input } = readBatch(await formOf(c), money);
+  const money = c.get("access").money && (saleRule(b.channel) !== "none" || b.channel === "free");
+  const { errors, input } = readBatch(await formOf(c), money, b.channel);
+  if (saleRule(b.channel) === "none") input.customer_price = input.my_price = 0;
   if (errors.length) return renderBatch(c, errors.join(" "));
   await adb(c).updateBatch(b.id, input, money);
-  await log(c, `Edited batch: ${input.name}${money && input.my_price !== b.my_price ? ` (you get ${rupees(b.my_price)} → ${rupees(input.my_price)})` : ""}`);
+  await log(c, `Edited batch: ${input.name}${money && input.my_price !== b.my_price ? ` (you get ${rupees(b.my_price)} → ${rupees(input.my_price)})` : ""}${money && (input.free_months !== b.free_months || input.keep_price !== b.keep_price) ? ` (free ${input.free_months || "no end"} months, then ${rupees(input.keep_price)})` : ""}`);
   return c.redirect(`/admin/batches/${b.id}?done=saved`);
 });
 admin.post("/batches/:id/sold", need("money"), async (c) => {
