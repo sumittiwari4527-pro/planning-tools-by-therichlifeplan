@@ -5,9 +5,10 @@ import type { Context } from "hono";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
 import { accountMessagePage } from "./account-views";
-import { CHANNELS, createAdminDb, CUSTOMER_FILTERS, type CustomerFilter, saleRule, type Channel } from "./admin-db";
+import { CHANNELS, createAdminDb, CUSTOMER_FILTERS, DEALS, type AdminTag, type CustomerFilter, type Deal, type Partner, saleRule, type Channel } from "./admin-db";
 import {
-  adminHomePage, batchesPage, batchPage, countriesPage, customerPage, customersPage, newBatchPage, ordersPage, stickersPage, teamPage,
+  adminHomePage, batchesPage, batchPage, countriesPage, customerPage, customersPage, givePage, newBatchPage, newPartnerPage, ordersPage, partnerPage, partnersPage, stickersPage, teamPage,
+  showNumber, showRange,
   type Access, type BatchForm, type Page,
 } from "./admin-views";
 import { currentUser } from "./auth";
@@ -70,6 +71,11 @@ admin.onError((err, c) => {
 const DONE: Record<string, string> = {
   created: "Stickers created. Open Print files to download the PDF.",
   deleted: "Batch deleted.",
+  partner: "Partner added. Now give them stickers.",
+  given: "Stickers given. Every activation from now on counts for this partner.",
+  stopped: "Stopped. Their stickers, sales and payments stay here.",
+  back: "Taken back. They're in your stock again.",
+  lost: "Turned off. Nobody can activate them.",
   country: "Saved. The website uses this straight away.",
   uncountry: "Removed. That country now follows Everywhere else.",
   refunds: "New refunds found. Sales and stickers are updated.",
@@ -83,7 +89,10 @@ const DONE: Record<string, string> = {
   removed: "Removed. They no longer have access.",
 };
 const view = (c: Ctx, err?: string): Page => {
-  const done = DONE[c.req.query("done") ?? ""];
+  let done = DONE[c.req.query("done") ?? ""];
+  // "16 of 18" when activated stickers in the range were left alone.
+  const [n, of] = [Number(c.req.query("n")), Number(c.req.query("of"))];
+  if (done && n > 0 && of >= n) done = `${n} sticker${n === 1 ? "" : "s"}: ${done}${of > n ? ` The other ${of - n} were already activated or weren't in this batch, so they didn't change.` : ""}`;
   return {
     user: c.get("user"),
     access: c.get("access"),
@@ -113,6 +122,26 @@ const whole = (value: string | undefined, min: number, max: number) => {
   const n = /^\d{1,6}$/.test((value ?? "").trim()) ? Number(value) : NaN;
   return n >= min && n <= max ? n : null;
 };
+/** "0031" → 31 */
+const stickerNo = (value: string | undefined) => (/^\d{1,9}$/.test((value ?? "").trim()) && Number(value) > 0 ? Number(value) : null);
+/** From and to boxes. An empty "to" means just the one sticker. */
+const readRange = (f: BatchForm) => {
+  const first = stickerNo(f.from);
+  const last = (f.to ?? "").trim() ? stickerNo(f.to) : first;
+  return first && last && first <= last && last - first < 500 ? { first, last } : null;
+};
+const RANGE_HELP = "Enter the first and last number, such as 0031 and 0060. Up to 500 at a time.";
+/** Joins 31, 32, 33, 40 into "0031 to 0033, 0040". */
+const joinRanges = (list: number[]): { first: number; last: number }[] => {
+  const out: { first: number; last: number }[] = [];
+  for (const n of list) {
+    const end = out[out.length - 1];
+    if (end && end.last === n - 1) end.last = n;
+    else out.push({ first: n, last: n });
+  }
+  return out;
+};
+const numbersOf = (tags: AdminTag[]) => joinRanges(tags.flatMap((t) => (t.serial ? [t.serial] : [])));
 const FREE_MONTHS = ["0", "1", "2", "3", "6", "12"];
 const readBatch = (f: BatchForm, money: boolean, channel: string) => {
   const errors: string[] = [];
@@ -178,10 +207,13 @@ const renderBatch = async (c: Ctx, err?: string) => {
   const b = await loadBatch(c);
   if (!b) return noBatch(c);
   const money = c.get("access").money;
-  const [payments, tags, kept] = await Promise.all([money ? adb(c).listPayments(b.id) : [], adb(c).batchTags(b.id), money && b.kept ? adb(c).listKept(b.id) : []]);
+  const [payments, now, printed, kept, ranges] = await Promise.all([
+    money ? adb(c).listPayments(b.id) : [], adb(c).batchTags(b.id), adb(c).printedTags(b.id), money && b.kept ? adb(c).listKept(b.id) : [], b.partner_id ? adb(c).partnerNumbers(b.partner_id) : [],
+  ]);
+  const tags = (printed.length ? printed : now).filter((t) => !t.blocked_at);
   // After "#", so a long list of sticker IDs never reaches a server log or hits a length limit.
-  const printUrl = `${c.env.SITE_ORIGIN}/parking/sticker#batch=1&theme=${b.theme}&tag=${tags.filter((t) => !t.blocked_at).map((t) => t.id).join(",")}`;
-  return c.html(batchPage(view(c, err), b, payments, printUrl, kept), err ? 400 : 200);
+  const printUrl = `${c.env.SITE_ORIGIN}/parking/sticker#batch=1&theme=${b.theme}&tag=${tags.map((t) => t.id).join(",")}${tags.some((t) => t.serial) ? `&no=${tags.map((t) => t.serial ?? "").join(",")}` : ""}`;
+  return c.html(batchPage(view(c, err), b, payments, printUrl, kept, { printed, numbers: b.partner_id ? ranges.filter((r) => r.key === b.id) : numbersOf(printed) }), err ? 400 : 200);
 };
 admin.get("/batches/:id", (c) => renderBatch(c));
 
@@ -189,10 +221,15 @@ admin.post("/batches/:id", need("create"), async (c) => {
   const b = await loadBatch(c);
   if (!b) return noBatch(c);
   const money = c.get("access").money && (saleRule(b.channel) !== "none" || b.channel === "free");
-  const { errors, input } = readBatch(await formOf(c), money, b.channel);
+  const f = await formOf(c);
+  const { errors, input } = readBatch(f, money, b.channel);
   if (saleRule(b.channel) === "none") input.customer_price = input.my_price = 0;
-  if (errors.length) return renderBatch(c, errors.join(" "));
-  await adb(c).updateBatch(b.id, input, money);
+  // Once something is sold or paid, the old price must keep counting for it.
+  if (b.locked && b.channel !== "free") Object.assign(input, { customer_price: b.customer_price, my_price: b.my_price });
+  const commission = b.partner_id && b.channel === "free" && !b.locked ? paise(f.commission, 100_000) : b.commission;
+  if (commission === null) errors.push("The commission must be an amount such as 40.");
+  if (errors.length || commission === null) return renderBatch(c, errors.join(" "));
+  await adb(c).updateBatch(b.id, { ...input, commission }, money);
   await log(c, `Edited batch: ${input.name}${money && input.my_price !== b.my_price ? ` (you get ${rupees(b.my_price)} → ${rupees(input.my_price)})` : ""}${money && (input.free_months !== b.free_months || input.keep_price !== b.keep_price || input.keep_currency !== b.keep_currency) ? ` (free ${input.free_months || "no end"} months, then ${showMoney(input.keep_price, input.keep_currency)})` : ""}`);
   return c.redirect(`/admin/batches/${b.id}?done=saved`);
 });
@@ -238,7 +275,7 @@ admin.post("/batches/:id/delete", need("team"), async (c) => {
   const b = await loadBatch(c);
   if (!b) return noBatch(c);
   if ((await formOf(c)).sure !== "1") return renderBatch(c, "Tick the box to confirm.");
-  if (!(await adb(c).deleteBatch(b.id))) return renderBatch(c, "This batch can't be deleted because it has activated stickers, Amazon sales or a payment.");
+  if (!(await adb(c).deleteBatch(b.id))) return renderBatch(c, "This batch can't be deleted because it has activated stickers, stickers given to a partner, Amazon sales or a payment.");
   await log(c, `Deleted batch: ${b.name} (${b.quantity} stickers)`);
   return c.redirect("/admin/batches?done=deleted");
 });
@@ -246,12 +283,138 @@ admin.get("/batches/:id/stickers.csv", async (c) => {
   const b = await loadBatch(c);
   if (!b) return noBatch(c);
   const rows = (await adb(c).batchTags(b.id)).map((t) =>
-    [t.id, `${c.env.TAG_ORIGIN}/${t.id}`, t.blocked_at ? "turned off" : t.owner_id || t.activated_at ? "activated" : "not activated", t.activated_at ? new Date(t.activated_at).toISOString().slice(0, 10) : ""].join(",")
+    [t.id, `${c.env.TAG_ORIGIN}/${t.id}`, t.blocked_at ? "turned off" : t.owner_id || t.activated_at ? "activated" : "not activated", t.activated_at ? new Date(t.activated_at).toISOString().slice(0, 10) : "", t.serial ? showNumber(t.serial) : ""].join(",")
   );
-  return c.body(["sticker_id,link,status,activated_on", ...rows].join("\n") + "\n", 200, {
+  return c.body(["sticker_id,link,status,activated_on,number", ...rows].join("\n") + "\n", 200, {
     "Content-Type": "text/csv; charset=utf-8",
     "Content-Disposition": `attachment; filename="stickers-${b.id}.csv"`,
   });
+});
+
+// Lost stickers, or ones a partner gives back.
+admin.post("/batches/:id/numbers", async (c) => {
+  const f = await formOf(c);
+  const lost = f.action === "lost";
+  const access = c.get("access");
+  if (lost ? !access.stickers : !(access.create && access.money)) return c.html(message(c, "You don't have access to this", "Ask the owner to change your access."), 403);
+  const b = await loadBatch(c);
+  if (!b || (!lost && !b.partner_id)) return noBatch(c);
+  const range = readRange(f);
+  if (!range) return renderBatch(c, RANGE_HELP);
+  const n = lost ? await adb(c).blockRange(b.id, range.first, range.last) : await adb(c).takeBack(b.id, range.first, range.last);
+  if (!n) return renderBatch(c, "None of those numbers are unused stickers in this batch.");
+  await log(c, `${lost ? "Turned off lost stickers" : "Took back stickers"} ${showRange(range)} (${n}): ${b.name}`);
+  return c.redirect(`/admin/batches/${b.id}?done=${lost ? "lost" : "back"}&n=${n}&of=${range.last - range.first + 1}`);
+});
+
+// ---------------------------------------------------------------- partners
+
+const KINDS = ["shop", "salesperson", "other"];
+const readPartner = async (c: Ctx, f: BatchForm, id?: string) => {
+  const errors: string[] = [];
+  const name = cleanText(f.name, 80);
+  const phone = cleanPhone(f.phone);
+  const email = cleanEmail(f.email).toLowerCase();
+  if (name.length < 2) errors.push("Enter their name.");
+  if (!KINDS.includes(f.kind)) errors.push("Choose shop, salesperson or other.");
+  if ((f.phone ?? "").trim() && !phone) errors.push("Their phone number doesn't look right.");
+  if ((f.email ?? "").trim() && !email) errors.push("Their email doesn't look right.");
+  const same = email ? await adb(c).partnerByEmail(email) : null;
+  if (same && same.id !== id) errors.push(`${same.name} already uses that email.`);
+  return { errors, input: { name, kind: f.kind as Partner["kind"], phone, email, note: cleanText(f.note, 300) } };
+};
+admin.use("/partners/*", need("create"));
+admin.get("/partners", async (c) => {
+  const [partners, batches, ready, numbers, loose] = await Promise.all([adb(c).listPartners(), adb(c).listBatches(), adb(c).readyNumbers(), adb(c).partnerNumbers(), adb(c).activatedStock()]);
+  return c.html(partnersPage(view(c), partners, batches, ready, numbers, loose));
+});
+admin.get("/partners/new", (c) => c.html(newPartnerPage(view(c))));
+admin.post("/partners", async (c) => {
+  const f = await formOf(c);
+  const { errors, input } = await readPartner(c, f);
+  if (errors.length) return c.html(newPartnerPage(view(c, errors.join(" ")), f), 400);
+  const id = await adb(c).addPartner(input, c.get("user").email);
+  await log(c, `Added partner: ${input.name}`);
+  return c.redirect(`/admin/partners/${id}?done=partner`);
+});
+
+const needMoney = need("money");
+const renderGive = async (c: Ctx, f: BatchForm, err?: string) => {
+  const [partners, ready] = await Promise.all([adb(c).listPartners(), adb(c).readyNumbers()]);
+  return c.html(givePage(view(c, err), partners.filter((p) => p.active), ready, f), err ? 400 : 200);
+};
+admin.get("/partners/give", needMoney, (c) => renderGive(c, { partner: c.req.query("to") ?? "" }));
+
+/** Says exactly which numbers can't be given and why, or null if all can. */
+const whyNot = async (c: Ctx, first: number, last: number, deal: Deal) => {
+  const found = new Map((await adb(c).rangeTags(first, last)).map((t) => [t.serial, t]));
+  const reasons = new Map<string, number[]>();
+  for (let n = first; n <= last; n++) {
+    const t = found.get(n);
+    const why = !t ? "not made yet, or deleted" : t.partner ? `already with ${t.partner}` : t.channel !== "stock" ? `in "${t.batch}", which isn't stock` : t.blocked ? "turned off" : deal === "free" && t.activated ? "already activated, so the free period can't apply" : "";
+    if (why) reasons.set(why, [...(reasons.get(why) ?? []), n]);
+  }
+  return reasons.size ? `Nothing was given. ${[...reasons].map(([why, list]) => `${joinRanges(list).slice(0, 5).map(showRange).join(", ")}: ${why}.`).join(" ")}` : null;
+};
+admin.post("/partners/give", needMoney, async (c) => {
+  const f = await formOf(c);
+  const partner = await adb(c).getPartner(f.partner ?? "");
+  const range = readRange(f);
+  const errors: string[] = [];
+  if (!partner?.active) errors.push("Choose who is taking them.");
+  if (!range) errors.push(RANGE_HELP);
+  if (!Object.hasOwn(DEALS, f.deal ?? "")) errors.push("Choose the deal.");
+  const deal = f.deal as Deal;
+  const price = paise(f.customer_price, 100_000);
+  const keeps = paise(f.keeps, 100_000);
+  const commission = paise(f.commission, 100_000);
+  let free = { free_months: 0, keep_price: 0, keep_currency: "INR" };
+  if (deal === "free") {
+    const read = readBatch({ ...f, name: "free" }, true, "free");
+    errors.push(...read.errors);
+    free = { free_months: read.input.free_months, keep_price: read.input.keep_price, keep_currency: read.input.keep_currency };
+    if (commission === null) errors.push("The commission must be an amount such as 40. Leave it empty for none.");
+    if (commission && !free.free_months) errors.push("Commission is earned when a customer pays to keep the sticker, so choose a free period that ends.");
+    if (commission && free.free_months && free.keep_currency === "INR" && commission > free.keep_price) errors.push("The commission can't be more than the customer pays.");
+  } else if (!price || keeps === null) errors.push("Enter what the customer pays and what the partner keeps, such as 299 and 50.");
+  else if (keeps >= price) errors.push("The partner can't keep the whole price. Choose Free for customers if you want nothing.");
+  if (!errors.length && range) {
+    const problem = await whyNot(c, range.first, range.last, deal);
+    if (problem) errors.push(problem);
+  }
+  if (errors.length || !partner || !range) return renderGive(c, f, errors.join(" "));
+  const sale = deal !== "free";
+  const id = await adb(c).giveStickers({
+    partner, ...range, deal, ...free, customer_price: sale ? price! : 0, my_price: sale ? price! - keeps! : 0, commission: sale ? 0 : commission ?? 0,
+    name: `${partner.name}, ${new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" })}`, note: cleanText(f.note, 300), by: c.get("user").email,
+  });
+  if (!id) return renderGive(c, f, "Nothing was given, because one of those stickers changed a moment ago. Please try again.");
+  await log(c, `Gave ${showRange(range)} to ${partner.name} (${sale ? `${deal === "now" ? "paid now" : "pay later"}, you get ${rupees(price! - keeps!)}` : `free, commission ${rupees(commission ?? 0)}`})`);
+  return c.redirect(`/admin/partners/${partner.id}?done=given`);
+});
+
+const renderPartner = async (c: Ctx, err?: string) => {
+  const partner = await adb(c).getPartner(c.req.param("id") ?? "");
+  if (!partner) return c.html(message(c, "Partner not found", "It may have been typed wrong.", "/admin/partners", "All partners"), 404);
+  const [batches, numbers] = await Promise.all([adb(c).partnerBatches(partner.id), adb(c).partnerNumbers(partner.id)]);
+  return c.html(partnerPage(view(c, err), partner, batches, numbers), err ? 400 : 200);
+};
+admin.get("/partners/:id", (c) => renderPartner(c));
+admin.post("/partners/:id", async (c) => {
+  const id = c.req.param("id") ?? "";
+  const { errors, input } = await readPartner(c, await formOf(c), id);
+  if (errors.length || !(await adb(c).getPartner(id))) return renderPartner(c, errors.join(" "));
+  await adb(c).updatePartner(id, input);
+  await log(c, `Edited partner: ${input.name}`);
+  return c.redirect(`/admin/partners/${id}?done=saved`);
+});
+admin.post("/partners/:id/active", async (c) => {
+  const partner = await adb(c).getPartner(c.req.param("id") ?? "");
+  if (!partner) return renderPartner(c);
+  const on = (await formOf(c)).active === "1";
+  await adb(c).setPartnerActive(partner.id, on);
+  await log(c, `${on ? "Started" : "Stopped"} giving stickers to ${partner.name}`);
+  return c.redirect(`/admin/partners/${partner.id}?done=${on ? "saved" : "stopped"}`);
 });
 
 // ---------------------------------------------------------------- countries (owner and admins only)

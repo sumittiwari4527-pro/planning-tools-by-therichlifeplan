@@ -170,10 +170,10 @@ const loadArt = async () => {
 };
 
 /** Sticker picture (vector) with a QR pointing at a short tag URL. */
-export const buildStickerForUrl = async (url: string, theme: StickerTheme) => {
+export const buildStickerForUrl = async (url: string, theme: StickerTheme, number?: number) => {
   if (isTicketDesign(theme)) {
     const { draw, art } = await loadArt();
-    return svgToDataUrl(draw.stickerSvg(QRCode, art, theme, url));
+    return svgToDataUrl(draw.stickerSvg(QRCode, art, theme, url, number));
   }
   const qr = await QRCode.toDataURL(url, {
     errorCorrectionLevel: "H",
@@ -213,7 +213,7 @@ const oldDesignPdf = async (urls: string[], theme: ParkingTheme) => {
  * Downloads a print-ready PDF.
  * "home": A4 pages at actual size. "shop": one sticker per page, exact size, 3 mm bleed, CMYK (ticket designs only).
  */
-export const downloadStickersPdf = async (stickers: { id: string; url: string }[], theme: StickerTheme, mode: "home" | "shop") => {
+export const downloadStickersPdf = async (stickers: { id: string; url: string; number?: number }[], theme: StickerTheme, mode: "home" | "shop") => {
   let bytes: Uint8Array;
   if (isTicketDesign(theme)) {
     const [{ draw, art }, PDFLib] = await Promise.all([loadArt(), import("pdf-lib")]);

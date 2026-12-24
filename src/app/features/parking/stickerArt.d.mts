@@ -11,17 +11,19 @@ export type StickerDesign = {
   bg: Ink;
   outline: string;
   notches: string;
-  shapes: { d: string; fill: Ink }[];
+  shapes: { d: string; fill: Ink; brand?: boolean }[];
+  number: { x: number; y: number; size: number; align: string; fill: Ink; brandShift?: number };
   qr: { x: number; y: number; size: number; color: Ink };
   logo: { x: number; y: number; size: number };
 };
-export type StickerArt = { logo: string; designs: Record<string, StickerDesign> };
+export type StickerArt = { logo: string; digits: { width: number; d: Record<string, string> }; designs: Record<string, StickerDesign> };
 
-export function stickerSvg(QRCode: typeof QRCodeLib, art: StickerArt, theme: string, url: string): string;
+export function stickerSvg(QRCode: typeof QRCodeLib, art: StickerArt, theme: string, url: string, number?: number): string;
+export function stickerNumber(n: number): string;
 export function stickersPdf(
   libs: { QRCode: typeof QRCodeLib; PDFLib: typeof PdfLib },
   art: StickerArt,
-  stickers: { url: string }[],
+  stickers: { url: string; number?: number }[],
   theme: string,
   mode: "home" | "shop"
 ): Promise<Uint8Array>;

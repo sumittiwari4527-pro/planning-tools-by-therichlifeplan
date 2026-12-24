@@ -121,6 +121,8 @@ Add that preview's address to `EXTRA_SITE_ORIGINS` under `vars` in `wrangler.jso
 ```bash
 npm run batch -- --count 100 --name "Amazon Jan 2027" --channel amazon --theme lime --remote
 ```
+The command line doesn't print numbers, so these can't be given to partners. Use `/admin/batches/new` for that.
+
 This saves 100 not-activated stickers to the live database and writes, in `batches/<batch-id>/`:
 - `stickers.csv`: sticker ID and QR link. Give this to your printer for variable-data QR printing.
 - `print-shop.pdf`: finished stickers, one per page, each with its own QR. Exact size, 3 mm bleed, CMYK. Send this to the printer.
@@ -179,6 +181,8 @@ Setup, once:
 2. `npm run db:migrate:remote` to add the admin tables. Until this runs, only `/admin` is affected: scans, activation and customer accounts keep working.
 
 Who can do what: the **owner** does everything; an **admin** does everything except manage admins; a **manager** sees batches and finds stickers, plus whichever of "create stickers", "see money" and "turn stickers off" are switched on. Only the owner and admins can open Customers, because it shows full contact details. Access is checked in the database on every request.
+
+**Stock and partners.** Bulk stickers get a small printed number (`tags.serial`) from `sticker_counter`, which only goes up, so a number is never reused. Create stickers as "Stock to hand out later", print them, then give a range to a partner. Giving makes a batch that holds the deal (`batches.partner_id`) and moves the stickers into it by changing `tags.batch_id`; `tags.print_batch` remembers the print run. Customer pages already read their terms from the sticker's batch, so they need no partner code. Rules: only stock can be given, activated stickers never leave the partner who sold them, prices are fixed after the first sale or payment, and stickers activated from stock that nobody recorded still work and are listed on the Partners page. Making and changing deals needs both "create stickers" and "see money".
 
 When a sticker counts as sold: website = paid orders; Amazon = sold minus returned, typed in from Amazon's reports; shop = when a customer activates it; society and other = the whole batch at once; free and website stock = never. `my_price` is what we receive per sticker. Amounts are in paise.
 
