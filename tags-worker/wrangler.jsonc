@@ -18,8 +18,13 @@
     "SITE_ORIGIN": "https://www.richlifetools.com",
     // Printed inside every QR code. Never change this once stickers are out.
     "TAG_ORIGIN": "https://tag.richlifetools.com",
-    "ACCOUNT_ORIGIN": "https://account.richlifetools.com"
+    "ACCOUNT_ORIGIN": "https://account.richlifetools.com",
+    "REMINDER_FROM": "RichLifeTools <stickers@mail.richlifetools.com>",
+    "REMINDER_REPLY_TO": "richlifetools.support@gmail.com"
   },
+
+  // Every hour: emails to people whose free period is about to end (src/reminders.ts).
+  "triggers": { "crons": ["7 * * * *"] },
 
   "d1_databases": [
     {
@@ -49,5 +54,6 @@
   }
   // Secrets (set with `npx wrangler secret put NAME`, never commit them):
   // GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET, TAG_LINK_SECRET,
+  // RESEND_API_KEY (reminder emails, from resend.com),
   // OWNER_EMAIL (the Google account that owns the admin dashboard)
 }

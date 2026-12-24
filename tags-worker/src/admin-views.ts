@@ -92,7 +92,7 @@ const batchRow = (b: BatchStats, money: boolean) => {
 
 export type Totals = { tags: Record<string, number>; orders: Record<string, number>; receivedMonth: number; kept: Record<string, number> };
 
-export const adminHomePage = (p: Page, t: Totals, batches: BatchStats[]) => {
+export const adminHomePage = (p: Page, t: Totals, batches: BatchStats[], r: { ready: boolean; on_free: number; sent_30: number; failing: number }) => {
   const money = p.access.money;
   const batchSales = batches.reduce((n, b) => n + b.earned, 0);
   const due = batches.reduce((n, b) => n + Math.max(0, b.due), 0);
@@ -103,6 +103,8 @@ export const adminHomePage = (p: Page, t: Totals, batches: BatchStats[]) => {
   });
   return page(p, "Overview", "home", html`
     <div class="split" style="align-items:center"><h1>Sticker sales</h1>${p.access.create ? html`<a class="btn btn-main" href="/admin/batches/new">Create stickers</a>` : ""}</div>
+    ${p.access.team && r.on_free && !r.ready ? html`<div class="flash" style="background:#fff5df;color:#8a5a00">Reminder emails are off, because the Resend key hasn't been added. ${r.on_free} sticker${r.on_free === 1 ? " is" : "s are"} in a free period.</div>` : ""}
+    ${p.access.team && r.ready && r.failing ? html`<div class="flash err" role="alert">${r.failing} reminder email${r.failing === 1 ? "" : "s"} couldn't be sent in the last 2 days. Check your Resend account.</div>` : ""}
     ${money
       ? html`<section class="stats four" aria-label="Money">
           <div class="stat"><b>${rupees(t.orders.amount + batchSales + t.kept.total)}</b><span>Total sales</span></div>
@@ -260,6 +262,8 @@ export const customersPage = (
 
 const SOURCE_LABEL: Record<string, string> = { activation: "After activating", account: "In their account", unsubscribe: "Unsubscribe link" };
 
+const REMINDER_LABEL: Record<string, string> = { week: "Week before", last_day: "Last day", pausing: "Before pausing" };
+
 const stickerState = (t: CustomerTag): [string, string] =>
   t.blocked_at ? ["wait", "Turned off by us"]
     : t.status === "unactivated" ? ["wait", "Not set up"]
@@ -294,6 +298,7 @@ export const customerPage = (p: Page, c: Customer, tags: CustomerTag[], orders: 
             <div><span class="muted">Came from</span>${t.batch_id ? html`<a href="/admin/batches/${t.batch_id}" style="text-align:right"><b>${t.batch_name}</b></a>` : html`<b>Website order</b>`}</div>
             ${t.activated_at ? html`<div><span class="muted">Activated</span><b>${date(t.activated_at)}</b></div>` : ""}
             ${freeLine(t) ? html`<div><span class="muted">Free period</span><b style="text-align:right">${freeLine(t)}</b></div>` : ""}
+            ${t.reminders ? html`<div><span class="muted">Reminder emails</span><b style="text-align:right">${t.reminders.split(",").map((x) => x.split(":")).sort((a, b) => Number(a[1]) - Number(b[1])).map(([stage, sent]) => `${REMINDER_LABEL[stage] ?? stage}: ${Number(sent) ? date(Number(sent)) : "not sent yet"}`).join(", ")}</b></div>` : ""}
             ${t.display_name ? html`<div><span class="muted">Name on scan page</span><b style="text-align:right">${t.display_name}</b></div>` : ""}
             ${t.phone ? html`<div><span class="muted">Phone</span><b>${t.phone}</b></div>` : ""}
             <div><span class="muted">Buttons on</span><b style="text-align:right">${shown.join(", ") || "None"}</b></div>

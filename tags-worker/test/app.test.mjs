@@ -122,3 +122,49 @@ test("team: managers see only what they're allowed, and removal is immediate", a
   assert.equal((await mgr.get("/admin")).status, 404);
   assert.equal((await (await app.person("stranger@example.com")).get("/admin")).status, 404);
 });
+
+test("reminders: right email at the right time, once, and none after paying", async () => {
+  const { id: batchId, stickers } = await batch({ channel: "free", quantity: "4", free_months: "2", keep_price: "129", keep_currency: "INR" });
+  const lila = await app.person("lila@example.com");
+  for (const [i, id] of stickers.slice(0, 2).entries()) await lila.post(`/activate/${id}`, details({ terms: "2:12900:INR", vehicle_no: `LILA${i}<b>` }));
+  const omar = await app.person("omar@example.com");
+  await omar.post(`/activate/${stickers[2]}`, details({ terms: "2:12900:INR", vehicle_no: "OMAR1" }));
+  const mine = (to) => app.emails.filter((e) => e.to[0] === to);
+  const endsIn = (ms, ids) => app.db.sql(`UPDATE tags SET free_until = ${Date.now() + ms} WHERE id IN (${ids.map((i) => `'${i}'`).join()})`);
+
+  endsIn(8 * DAY, stickers);
+  await app.hourly();
+  assert.equal(app.emails.length, 0, "nothing more than a week ahead");
+
+  endsIn(5 * DAY, stickers.slice(0, 2));
+  await app.hourly();
+  await app.hourly();
+  assert.equal(mine("lila@example.com").length, 1, "one email for both stickers, sent once");
+  const first = mine("lila@example.com")[0];
+  assert.match(first.text, /₹129 once[\s\S]*\/pay/);
+  assert.match(first.html, /LILA0&#60;B&#62;/);
+  assert.equal(first.reply_to, "help@example.com");
+
+  endsIn(3 * 3_600_000, stickers.slice(0, 2));
+  app.mail.down = true;
+  await app.hourly();
+  assert.equal(mine("lila@example.com").length, 1);
+  assert.match((await owner.get("/admin")).text, /couldn.{1,6}t be sent/);
+  app.mail.down = false;
+  await app.hourly();
+  assert.match(mine("lila@example.com")[1].subject, /last free day/, "tried again after a failure");
+
+  endsIn(-6.5 * DAY, [stickers[0], stickers[2]]);
+  const { orderId } = JSON.parse((await omar.post(`/dashboard/${stickers[2]}/pay/order`)).text);
+  await app.webhook(app.pay(orderId));
+  await app.hourly();
+  assert.match(mine("lila@example.com")[2].subject, /pauses after/);
+  assert.equal(mine("omar@example.com").length, 0, "nobody who paid gets a reminder");
+
+  endsIn(-20 * DAY, stickers.slice(0, 2));
+  await app.hourly();
+  assert.equal(app.emails.length, 3, "nothing after it has paused");
+  const customer = (await owner.get("/admin/customers?q=lila")).text.match(/\/admin\/customers\/([0-9a-f-]{36})/)[1];
+  assert.match((await owner.get(`/admin/customers/${customer}`)).text, /Week before: .*Last day: .*Before pausing: /);
+  assert.equal((await owner.get(`/admin/batches/${batchId}`)).status, 200);
+});

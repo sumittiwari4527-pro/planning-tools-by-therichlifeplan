@@ -202,3 +202,9 @@ Needs `npm run db:migrate:remote` (0003). Until it runs, `/admin` is unavailable
 **Offers:** customers are asked once, after activating a sticker or in their account. Each answer is a new row in `consents` with the exact wording. The newest row per channel is the current answer. Only send offers to people in Customers → "Said yes to offers", and use each person's own unsubscribe link.
 
 Needs `npm run db:migrate:remote` (0004). Until it runs, `/admin` is unavailable, the website sells at the first prices, and nobody is asked about offers.
+
+## Reminder emails
+
+Sent every hour from `src/reminders.ts` to people whose free period is ending: a week before, on the last day, and the day before the contact buttons pause, from 10 in the morning in their time zone. Nothing is sent after they pay, and nobody gets the same one twice (`reminders` table).
+
+Setup: verify `mail.richlifetools.com` in [Resend](https://resend.com), then `npx wrangler secret put RESEND_API_KEY --env=""`. Needs `npm run db:migrate:remote` (0005). Sends up to 12 emails an hour and 95 a day, to stay inside the free plans; set `REMINDER_DAILY_LIMIT` for a paid Resend plan.

@@ -50,6 +50,7 @@ test("pages stay within their database budget with 5,000 customers", async (t) =
     ["open one sticker", 200, () => d.scanSummary("t0000005", 0)],
     // Admin pages may grow in line with customers, never faster.
     ["admin overview", 100_000, () => Promise.all([a.totals(0), a.listBatches()])],
+    ["admin reminder check", 6_000, () => a.reminderHealth()],
     ["admin orders", 1_000, () => a.listOrders(31, 0)],
     ["admin batch", 500, () => a.getBatch("b5")],
     ["admin customers", 500_000, () => Promise.all([a.listCustomers("", "all", "", 31, 0), a.customerCounts(0), a.customerCountries()])],

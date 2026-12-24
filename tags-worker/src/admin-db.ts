@@ -57,7 +57,7 @@ export type Customer = {
   email_ok: number | null;
   whatsapp_ok: number | null;
 };
-export type CustomerTag = AdminTag & { batch_name: string | null; last_scan: number | null; scans_30: number; kept_amount: number | null; kept_currency: string | null; payment_id: string | null };
+export type CustomerTag = AdminTag & { batch_name: string | null; last_scan: number | null; scans_30: number; kept_amount: number | null; kept_currency: string | null; reminders: string | null; payment_id: string | null };
 export const CUSTOMER_FILTERS = { all: "1", stickers: "stickers > 0", free: "on_free > 0", unpaid: "unpaid > 0", none: "stickers = 0", email: "email_ok = 1", whatsapp: "whatsapp_ok = 1" } as const;
 export type CustomerFilter = keyof typeof CUSTOMER_FILTERS;
 
@@ -200,6 +200,18 @@ export const createAdminDb = (db: D1Database) => ({
     return results;
   },
 
+  /** For the overview: is anyone waiting for a reminder, and is sending going wrong? */
+  async reminderHealth() {
+    return (await db
+      .prepare(
+        `SELECT (SELECT COUNT(*) FROM tags WHERE free_until > ?1 AND paid_at IS NULL) AS on_free,
+           (SELECT COUNT(*) FROM reminders WHERE sent_at > ?2) AS sent_30,
+           (SELECT COUNT(*) FROM reminders WHERE sent_at IS NULL AND tried_at > ?3) AS failing`
+      )
+      .bind(now(), now() - 30 * 86_400_000, now() - 2 * 86_400_000)
+      .first<{ on_free: number; sent_30: number; failing: number }>())!;
+  },
+
   // ---------- customers ----------
   /** q matches name, email, phone, vehicle number or sticker ID. */
   async listCustomers(q: string, filter: CustomerFilter, country: string, limit: number, offset: number) {
@@ -253,6 +265,7 @@ export const createAdminDb = (db: D1Database) => ({
       db
         .prepare(
           `${person} SELECT t.*, b.name AS batch_name, k.amount AS kept_amount, k.currency AS kept_currency, k.payment_id,
+             (SELECT GROUP_CONCAT(stage || ':' || COALESCE(sent_at, 0)) FROM reminders WHERE tag_id = t.id AND user_id = t.owner_id) AS reminders,
              (SELECT MAX(created_at) FROM scans WHERE tag_id = t.id AND action = 'view') AS last_scan,
              (SELECT COUNT(*) FROM scans WHERE tag_id = t.id AND action = 'view' AND created_at >= ?4) AS scans_30
            FROM p JOIN tags t ON ${MY_TAGS} LEFT JOIN batches b ON b.id = t.batch_id
