@@ -37,7 +37,8 @@ export type BatchStats = Batch & BatchCounts & { counted: number; earned: number
 export type BatchInput = Pick<Batch, "name" | "contact_name" | "contact_phone" | "note" | "customer_price" | "my_price" | "free_months" | "keep_price" | "keep_currency">;
 export type Payment = { id: number; batch_id: string; amount: number; note: string; created_by: string; created_at: number; cancelled_at: number | null };
 export type Staff = { email: string; role: "admin" | "manager"; can_create: number; can_money: number; can_stickers: number; added_by: string; created_at: number };
-export type AdminOrder = { country: string; currency: string; amount_inr: number | null; id: string; payment_id: string; delivery: string; theme: string; quantity: number; amount: number; buyer_phone: string; created_at: number; emails: string | null; set_up: number; total: number };
+export type Refund = { id: string; payment_id: string; order_id: string; tag_id: string | null; amount: number; currency: string; amount_inr: number; full: number; created_at: number };
+export type AdminOrder = { refunded_inr: number; refund_state: number | null; country: string; currency: string; amount_inr: number | null; id: string; payment_id: string; delivery: string; theme: string; quantity: number; amount: number; buyer_phone: string; created_at: number; emails: string | null; set_up: number; total: number };
 export type AdminTag = Tag & { blocked_at: number | null };
 export type Customer = {
   /** Account ID, or an order ID for a buyer who has never signed in. */
@@ -71,8 +72,8 @@ const withMoney = (b: Batch & BatchCounts): BatchStats => {
   return { ...b, counted, earned, due: earned - b.received };
 };
 
-/** Rupee value of a row in orders or tag_payments, whatever currency the customer paid in. */
-const INR = (t: string) => `COALESCE(${t}.amount_inr, CASE WHEN ${t}.currency = 'INR' THEN ${t}.amount ELSE 0 END)`;
+/** Rupee value of a row in orders or tag_payments, whatever currency was paid, minus what was refunded. */
+const INR = (t: string) => `(COALESCE(${t}.amount_inr, CASE WHEN ${t}.currency = 'INR' THEN ${t}.amount ELSE 0 END) - ${t}.refunded_inr)`;
 
 /** Batches with their counts. `one` limits it to a single batch (its ID is then bound twice). */
 const batchSelect = (one = false) => `SELECT batches.*, COALESCE(c.activated, 0) AS activated, COALESCE(c.blocked, 0) AS blocked, COALESCE(c.on_free, 0) AS on_free,
@@ -80,8 +81,8 @@ const batchSelect = (one = false) => `SELECT batches.*, COALESCE(c.activated, 0)
     (SELECT COALESCE(SUM(amount), 0) FROM batch_payments WHERE batch_id = batches.id AND cancelled_at IS NULL) AS received
   FROM batches LEFT JOIN (
     SELECT tags.batch_id, SUM(${ACTIVATED}) AS activated, SUM(tags.blocked_at IS NOT NULL) AS blocked,
-      SUM(COALESCE(tags.free_until, 0) > unixepoch() * 1000 AND tags.paid_at IS NULL) AS on_free,
-      SUM(tags.free_until IS NOT NULL AND tags.free_until <= unixepoch() * 1000 AND tags.paid_at IS NULL) AS ended,
+      SUM(COALESCE(tags.free_until, 0) > unixepoch() * 1000 AND tags.paid_at IS NULL AND tags.refunded_at IS NULL) AS on_free,
+      SUM(tags.paid_at IS NULL AND (tags.refunded_at IS NOT NULL OR (tags.free_until IS NOT NULL AND tags.free_until <= unixepoch() * 1000))) AS ended,
       SUM(tags.paid_at IS NOT NULL) AS kept, SUM(CASE WHEN p.paid_at IS NOT NULL THEN ${INR("p")} ELSE 0 END) AS kept_amount
     FROM tags LEFT JOIN tag_payments p ON p.tag_id = tags.id WHERE ${one ? "tags.batch_id = ?" : "tags.batch_id IS NOT NULL"} GROUP BY tags.batch_id
   ) c ON c.batch_id = batches.id ${one ? "WHERE batches.id = ?" : ""}`;
@@ -109,9 +110,9 @@ const CUSTOMERS = `WITH mail AS (
   ), has AS (
     -- phone comes from the newest sticker that has one (SQLite takes it from the MAX row)
     SELECT h.key, t.phone, MAX(CASE WHEN t.phone != '' THEN t.updated_at END), COUNT(*) AS stickers,
-      SUM(t.status = 'active' AND t.blocked_at IS NULL AND (t.paid_at IS NOT NULL OR t.free_until IS NULL OR t.free_until + ${EXTRA_DAYS * 86_400_000} > unixepoch() * 1000)) AS active,
-      SUM(t.paid_at IS NULL AND COALESCE(t.free_until, 0) > unixepoch() * 1000) AS on_free,
-      SUM(t.paid_at IS NULL AND t.free_until IS NOT NULL AND t.free_until <= unixepoch() * 1000) AS unpaid,
+      SUM(t.status = 'active' AND t.blocked_at IS NULL AND t.refunded_at IS NULL AND (t.paid_at IS NOT NULL OR t.free_until IS NULL OR t.free_until + ${EXTRA_DAYS * 86_400_000} > unixepoch() * 1000)) AS active,
+      SUM(t.paid_at IS NULL AND t.refunded_at IS NULL AND COALESCE(t.free_until, 0) > unixepoch() * 1000) AS on_free,
+      SUM(t.paid_at IS NULL AND (t.refunded_at IS NOT NULL OR (t.free_until IS NOT NULL AND t.free_until <= unixepoch() * 1000))) AS unpaid,
       SUM(CASE WHEN k.paid_at IS NOT NULL THEN ${INR("k")} ELSE 0 END) AS kept
     FROM holds h JOIN tags t ON t.id = h.tag_id LEFT JOIN tag_payments k ON k.tag_id = t.id GROUP BY h.key
   ), said_email AS (SELECT user_id, granted, MAX(id) FROM consents WHERE channel = 'email' GROUP BY user_id
@@ -187,10 +188,16 @@ export const createAdminDb = (db: D1Database) => ({
     ]);
     return { tags: tags.results[0], orders: orders.results[0], receivedMonth: received.results[0].month, kept: kept.results[0] };
   },
+  async listRefunds() {
+    return (await db.prepare("SELECT * FROM refunds ORDER BY created_at DESC LIMIT 20").all<Refund>()).results;
+  },
+  async refundTotal() {
+    return (await db.prepare("SELECT COALESCE(SUM(amount_inr), 0) AS n FROM refunds").first<{ n: number }>())!.n;
+  },
   async listOrders(limit: number, offset: number) {
     const { results } = await db
       .prepare(
-        `SELECT orders.*, (SELECT GROUP_CONCAT(email, ', ') FROM order_emails WHERE order_id = orders.id) AS emails,
+        `SELECT orders.*, (SELECT MAX(full) FROM refunds WHERE payment_id = orders.payment_id) AS refund_state, (SELECT GROUP_CONCAT(email, ', ') FROM order_emails WHERE order_id = orders.id) AS emails,
            (SELECT COUNT(*) FROM tags WHERE tags.order_id = orders.id) AS total,
            (SELECT COUNT(*) FROM tags WHERE tags.order_id = orders.id AND ${ACTIVATED}) AS set_up
          FROM orders ORDER BY created_at DESC LIMIT ? OFFSET ?`
@@ -275,7 +282,7 @@ export const createAdminDb = (db: D1Database) => ({
         .bind(c.key, c.user_id, c.email, now() - 30 * 86_400_000),
       db
         .prepare(
-          `${person} SELECT o.*, (SELECT GROUP_CONCAT(email, ', ') FROM order_emails WHERE order_id = o.id) AS emails,
+          `${person} SELECT o.*, (SELECT MAX(full) FROM refunds WHERE payment_id = o.payment_id) AS refund_state, (SELECT GROUP_CONCAT(email, ', ') FROM order_emails WHERE order_id = o.id) AS emails,
              (SELECT COUNT(*) FROM tags WHERE tags.order_id = o.id) AS total,
              (SELECT COUNT(*) FROM tags WHERE tags.order_id = o.id AND ${ACTIVATED}) AS set_up
            FROM p JOIN orders o ON ${MY_ORDERS} ORDER BY o.created_at DESC LIMIT 200`

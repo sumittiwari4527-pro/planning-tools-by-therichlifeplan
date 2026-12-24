@@ -157,3 +157,19 @@ export const findKeepPayment = async (saved: { order_id: string; amount: number;
   );
   return paid ? { id: String(paid.id), amountInr: inRupees(paid) } : null;
 };
+
+// ---------- refunds ----------
+
+export type RazorpayRefund = { id: string; payment_id: string; amount: number; currency: string; status: string; created_at: number };
+
+/** Refunds made since a time (in seconds), for every product in the account. */
+export const listRefunds = async (since: number, creds: Creds): Promise<RazorpayRefund[]> => {
+  const all: RazorpayRefund[] = [];
+  for (let page = 0; page < 10; page++) {
+    const list = await fetchRazorpay(`refunds?from=${since}&count=100&skip=${page * 100}`, creds);
+    const items = Array.isArray(list?.items) ? list.items : [];
+    all.push(...items);
+    if (items.length < 100) break;
+  }
+  return all;
+};

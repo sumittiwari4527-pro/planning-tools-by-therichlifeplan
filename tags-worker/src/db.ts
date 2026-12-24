@@ -39,6 +39,8 @@ export type Tag = {
   keep_currency?: string;
   country?: string;
   time_zone?: string;
+  /** The payment was returned. Cleared by paying again. Missing until migration 0006 has run. */
+  refunded_at?: number | null;
   created_at: number;
   updated_at: number;
 };
@@ -68,6 +70,8 @@ export type Order = {
   buyer_phone: string;
   open_activation: number;
   created_at: number;
+  /** Missing until migration 0006 has run. */
+  refunded_inr?: number;
 };
 
 export type TagPayment = { tag_id: string; order_id: string; amount: number; payment_id: string | null; created_at: number; paid_at: number | null; currency?: string };
@@ -76,7 +80,7 @@ export type TagPayment = { tag_id: string; order_id: string; amount: number; pay
 export type OrderPlace = { country: string; currency: string; amount_inr: number | null };
 const missingSchema = (error: unknown) => /no such (table|column)/i.test(String(error));
 
-export type OrderSummary = Order & { total: number; set_up: number };
+export type OrderSummary = Order & { total: number; set_up: number; /** Fully refunded. */ refunded?: boolean };
 
 export const SCAN_ACTIONS = ["view", "call", "whatsapp", "email", "emergency"] as const;
 export type ScanAction = (typeof SCAN_ACTIONS)[number];
@@ -225,7 +229,11 @@ export const createDb = (db: D1Database) => ({
       )
       .bind(email.toLowerCase())
       .all<OrderSummary>();
-    return results;
+    // Asked separately so accounts keep working before migration 0006.
+    const refunded = results.some((o) => o.refunded_inr)
+      ? new Set((await db.prepare("SELECT order_id FROM refunds WHERE full = 1 AND order_id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(results.map((o) => o.id))).all<{ order_id: string }>()).results.map((r) => r.order_id))
+      : new Set<string>();
+    return results.map((o) => ({ ...o, refunded: refunded.has(o.id) }));
   },
 
   /** Quick check that the database is reachable and its tables exist. */
@@ -383,9 +391,10 @@ export const createDb = (db: D1Database) => ({
   /** Safe to call more than once for the same payment. */
   async markTagPaid(p: TagPayment, paymentId: string, amountInr: number | null) {
     const ts = now();
+    const wasRefunded = !!(await this.getTag(p.tag_id))?.refunded_at;
     await db.batch([
       db.prepare("UPDATE tag_payments SET payment_id = ?, paid_at = ? WHERE order_id = ? AND paid_at IS NULL").bind(paymentId, ts, p.order_id),
-      db.prepare("UPDATE tags SET paid_at = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL").bind(ts, ts, p.tag_id),
+      db.prepare(`UPDATE tags SET paid_at = ?, updated_at = ?${wasRefunded ? ", refunded_at = NULL" : ""} WHERE id = ? AND paid_at IS NULL`).bind(ts, ts, p.tag_id),
       ...((p.currency ?? "INR") === "INR" ? [] : [db.prepare("UPDATE tag_payments SET amount_inr = ? WHERE order_id = ?").bind(amountInr, p.order_id)]),
     ]);
   },
