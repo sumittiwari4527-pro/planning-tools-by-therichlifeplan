@@ -282,7 +282,7 @@ test("partners: print stock first, give it out, sell, take back, and never mix u
   const buyer = await app.person("partner-buyer@example.com");
   for (const i of [0, 1]) assert.equal((await buyer.post(`/activate/${stickers[i]}`, details())).status, 302);
   assert.match(await app.scan(stickers[0]), /Call owner/);
-  assert.match((await owner.get(`/admin/partners/${sharma}`)).text, /Owes you ₹498/);
+  assert.match((await owner.get("/admin/partners")).text, /Owes you ₹498/);
 
   // The price is fixed after the first sale.
   await owner.post(`/admin/batches/${lot}`, { name: "Sharma lot", customer_price: "999", my_price: "1" });
@@ -292,7 +292,7 @@ test("partners: print stock first, give it out, sell, take back, and never mix u
   const range = (from, to, action) => owner.post(`/admin/batches/${lot}/numbers`, { from: no(from), to: no(to), action });
   assert.match((await range(0, 4, "back")).to, /n=3&of=5/, "activated stickers stay with the partner who sold them");
   assert.deepEqual(app.db.query(`SELECT id, quantity AS q FROM batches WHERE id IN ('${stock}', '${lot}') ORDER BY quantity`), [{ id: lot, q: 7 }, { id: stock, q: 13 }]);
-  assert.match((await owner.get(`/admin/partners/${sharma}`)).text, /Owes you ₹498/);
+  assert.match((await owner.get("/admin/partners")).text, /Owes you ₹498/);
   assert.match((await range(9, 9, "lost")).to, /n=1/);
   assert.equal((await (await app.person("finder@example.com")).post(`/activate/${stickers[9]}`, details())).status !== 302, true, "a lost sticker can't be activated");
 
@@ -302,9 +302,9 @@ test("partners: print stock first, give it out, sell, take back, and never mix u
   assert.match(await app.scan(stickers[2]), /Free for 2 months[\s\S]*₹399 once/);
   const free = await app.person("free-buyer@example.com");
   assert.equal((await free.post(`/activate/${stickers[2]}`, details({ terms: "2:39900:INR" }))).status, 302);
-  assert.doesNotMatch((await owner.get(`/admin/partners/${ravi}`)).text, /commission from/, "no commission before the customer pays");
+  assert.doesNotMatch((await owner.get(`/admin/partners/${ravi}`)).text, /paid to keep a free sticker/, "no commission before the customer pays");
   app.db.sql(`UPDATE tags SET paid_at = 1 WHERE id = '${stickers[2]}'`);
-  assert.match((await owner.get(`/admin/partners/${ravi}`)).text, /₹40<\/b> commission from 1 customer/);
+  assert.match((await owner.get(`/admin/partners/${ravi}`)).text, /1 customer paid to keep a free sticker[\s\S]*−₹40[\s\S]*You owe them/);
 
   // Forgot to record it: works for the customer, shows up, and can still be credited, but not as free.
   assert.equal((await buyer.post(`/activate/${stickers[15]}`, details())).status, 302);
@@ -313,7 +313,7 @@ test("partners: print stock first, give it out, sell, take back, and never mix u
   // Paid now records the money straight away.
   assert.equal((await give(ravi, 14, 16, { ...later, deal: "now" })).status, 302);
   assert.equal(one("SELECT amount FROM batch_payments ORDER BY id DESC LIMIT 1").amount, 3 * 24900);
-  assert.match((await owner.get(`/admin/partners/${ravi}`)).text, /₹0<\/b>/);
+  assert.match((await owner.get("/admin/partners")).text, /You owe ₹40</, "paid now leaves nothing to collect");
 
   // Deleting: never while partners have stickers, and a number is never used again.
   assert.equal((await owner.post(`/admin/batches/${stock}/delete`, { sure: "1" })).status, 400);
@@ -337,4 +337,75 @@ test("partners: print stock first, give it out, sell, take back, and never mix u
   assert.equal((await helper.get("/admin/partners/give")).status, 403);
   assert.equal((await helper.post(`/admin/batches/${lot}/numbers`, { from: no(5), to: no(5), action: "back" })).status, 403);
   assert.equal((await buyer.get(`/admin/partners/${sharma}`)).status, 404);
+});
+
+test("partner accounts: money both ways, one balance, and each partner sees only their own numbers", async () => {
+  const { stickers, id: stock } = await batch({ channel: "stock", quantity: "20" });
+  const first = app.db.query(`SELECT MIN(serial) AS n FROM tags WHERE print_batch = '${stock}'`)[0].n;
+  const no = (i) => String(first + i).padStart(4, "0");
+  const add = async (name, email) => (await owner.post("/admin/partners", { name, kind: "shop", email, phone: "+919800000001", note: "secret note about them" })).to.match(/p_\w+/)[0];
+  const anil = await add("Anil Motors", "Anil@Example.com");
+  const bina = await add("Bina Stores", "bina@example.com");
+  const give = (partner, from, to, deal) => owner.post("/admin/partners/give", { partner, from: no(from), to: no(to), note: "secret deal note", ...deal });
+  assert.equal((await give(anil, 0, 4, { deal: "later", customer_price: "299", keeps: "50" })).status, 302);
+  assert.equal((await give(anil, 5, 7, { deal: "free", free_months: "2", keep_price: "399", commission: "40" })).status, 302);
+  assert.equal((await give(bina, 10, 14, { deal: "now", customer_price: "277", keeps: "33" })).status, 302);
+  const buyer = await app.person("private-buyer@example.com");
+  for (const i of [0, 1, 2]) assert.equal((await buyer.post(`/activate/${stickers[i]}`, details({ vehicle_no: "KA05ZZ9876", display_name: "Private Name" }))).status, 302);
+  assert.equal((await buyer.post(`/activate/${stickers[5]}`, details({ vehicle_no: "KA05ZZ9876", terms: "2:39900:INR" }))).status, 302);
+  app.db.sql(`UPDATE tags SET paid_at = 1 WHERE id = '${stickers[5]}'`);
+
+  // 3 x 249 - 40 commission = 707
+  const pay = (direction, amount, partner = anil) => owner.post(`/admin/partners/${partner}/payments`, { direction, amount, note: "UPI ref 12" });
+  const mine = async (who) => (await who.get("/partner")).text;
+  const shop = await app.person("anil@example.com");
+  assert.match(await mine(shop), /₹707<\/b><span>You owe us/);
+  assert.match(await mine(shop), /₹190<\/b><span>You've earned/, "3 x 50 + 40");
+  assert.equal((await pay("in", "800")).status, 302);
+  assert.match(await mine(shop), /₹93<\/b><span>We owe you/);
+  assert.match((await owner.get(`/admin/partners/${anil}`)).text, /₹93<\/b><span>You owe them/, "both sides see the same balance");
+  assert.equal((await pay("out", "93")).status, 302);
+  assert.match(await mine(shop), /₹0<\/b><span>All settled/);
+  const last = app.db.query("SELECT MAX(id) AS id FROM partner_payments")[0].id;
+  assert.equal((await owner.post(`/admin/partners/${bina}/payments/p${last}/cancel`)).status, 302);
+  assert.match(await mine(shop), /All settled/, "a payment can't be cancelled through another partner");
+  await owner.post(`/admin/partners/${anil}/payments/p${last}/cancel`);
+  assert.match(await mine(shop), /₹93<\/b><span>We owe you[\s\S]*Cancelled/);
+  for (const bad of [["in", "0"], ["in", "-5"], ["up", "5"], ["in", "abc"]]) assert.equal((await pay(...bad)).status, 400);
+  // The customer gets a refund, so that commission goes away.
+  app.db.sql(`UPDATE tags SET paid_at = NULL, refunded_at = 1 WHERE id = '${stickers[5]}'`);
+  assert.match(await mine(shop), /₹53<\/b><span>We owe you/);
+
+  // Privacy: numbers and dates only.
+  const page = await mine(shop);
+  assert.match(page, new RegExp(`${no(0)} to ${no(4)}`));
+  assert.match(page, new RegExp(`Sticker ${no(2)}`));
+  for (const secret of ["KA05ZZ9876", "Private Name", "private-buyer", "9811112222", "secret", "Bina", "₹277", "owner@example.com", ...stickers]) assert.ok(!page.includes(secret), `partner page must not show ${secret}`);
+  const preview = await owner.get(`/admin/partners/${anil}/page`);
+  assert.match(preview.text, /exactly what Anil Motors sees[\s\S]*₹53<\/b><span>We owe you/);
+  const other = await app.person("bina@example.com");
+  assert.match(await mine(other), /Bina Stores[\s\S]*₹0<\/b><span>All settled/);
+  assert.doesNotMatch(await mine(other), /Anil/);
+  for (const path of ["/admin", "/admin/partners", `/admin/partners/${bina}`, `/admin/partners/${bina}/page`, "/partner/" + bina]) assert.equal((await shop.get(path)).status, 404);
+  assert.equal((await shop.post(`/admin/partners/${anil}/payments`, { direction: "in", amount: "1000" })).status, 404);
+  assert.match((await shop.get("/dashboard")).text, /href="\/partner"/);
+  assert.doesNotMatch((await buyer.get("/dashboard")).text, /href="\/partner"/);
+  assert.equal((await buyer.get("/partner")).status, 404);
+
+  // Paid now: a wrong payment can be cancelled on their page, and a manager without money access sees none of it.
+  assert.match((await owner.get(`/admin/partners/${bina}`)).text, /payments\/b\d+\/cancel/);
+  await owner.post("/admin/team", { email: "helper2@example.com", role: "manager", can_create: "1" });
+  const helper = await app.person("helper2@example.com");
+  assert.doesNotMatch((await helper.get(`/admin/partners/${anil}`)).text, /₹/);
+  assert.equal((await helper.get(`/admin/partners/${anil}/page`)).status, 403);
+  assert.equal((await helper.post(`/admin/partners/${anil}/payments`, { direction: "in", amount: "5" })).status, 403);
+  assert.equal((await owner.get("/admin")).status, 200);
+
+  // Stopped, or a changed Gmail: access ends at once and the record stays.
+  await owner.post(`/admin/partners/${anil}/active`, { active: "0" });
+  assert.equal((await shop.get("/partner")).status, 404);
+  assert.match((await owner.get(`/admin/partners/${anil}`)).text, /₹53<\/b><span>You owe them/);
+  await owner.post(`/admin/partners/${bina}`, { name: "Bina Stores", kind: "shop", email: "bina.new@example.com" });
+  assert.equal((await other.get("/partner")).status, 404);
+  assert.match(await app.scan(stickers[0]), /Call owner/, "customers keep their stickers");
 });

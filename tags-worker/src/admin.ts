@@ -5,6 +5,8 @@ import type { Context } from "hono";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
 import { accountMessagePage } from "./account-views";
+import { partnerAccount } from "./partner-account";
+import { partnerHomePage } from "./partner-views";
 import { CHANNELS, createAdminDb, CUSTOMER_FILTERS, DEALS, type AdminTag, type CustomerFilter, type Deal, type Partner, saleRule, type Channel } from "./admin-db";
 import {
   adminHomePage, batchesPage, batchPage, countriesPage, customerPage, customersPage, givePage, newBatchPage, newPartnerPage, ordersPage, partnerPage, partnersPage, stickersPage, teamPage,
@@ -73,7 +75,7 @@ const DONE: Record<string, string> = {
   deleted: "Batch deleted.",
   partner: "Partner added. Now give them stickers.",
   given: "Stickers given. Every activation from now on counts for this partner.",
-  stopped: "Stopped. Their stickers, sales and payments stay here.",
+  stopped: "Stopped. They can't open their page any more. Their stickers, sales and payments stay here.",
   back: "Taken back. They're in your stock again.",
   lost: "Turned off. Nobody can activate them.",
   country: "Saved. The website uses this straight away.",
@@ -105,7 +107,7 @@ const formOf = async (c: Ctx): Promise<BatchForm> =>
   Object.fromEntries(Object.entries(await c.req.parseBody()).map(([k, v]) => [k, typeof v === "string" ? v : ""]));
 
 /** Start of this month in India (UTC+5:30). */
-const monthStart = () => {
+export const monthStart = () => {
   const ist = new Date(Date.now() + 19_800_000);
   return Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), 1) - 19_800_000;
 };
@@ -172,8 +174,8 @@ const readBatch = (f: BatchForm, money: boolean, channel: string) => {
 // ---------------------------------------------------------------- overview
 
 admin.get("/", async (c) => {
-  const [totals, batches, reminders, refunded] = await Promise.all([adb(c).totals(monthStart()), adb(c).listBatches(), adb(c).reminderHealth(), adb(c).refundTotal()]);
-  return c.html(adminHomePage(view(c), totals, batches, { ...reminders, ready: remindersReady(c.env) }, refunded));
+  const [totals, batches, reminders, refunded, paid] = await Promise.all([adb(c).totals(monthStart()), adb(c).listBatches(), adb(c).reminderHealth(), adb(c).refundTotal(), adb(c).allPaid()]);
+  return c.html(adminHomePage(view(c), totals, batches, { ...reminders, ready: remindersReady(c.env) }, refunded, paid));
 });
 
 // ---------------------------------------------------------------- batches
@@ -246,7 +248,7 @@ admin.post("/batches/:id/sold", need("money"), async (c) => {
 });
 admin.post("/batches/:id/payments", need("money"), async (c) => {
   const b = await loadBatch(c);
-  if (!b || saleRule(b.channel) === "none") return noBatch(c);
+  if (!b || b.partner_id || saleRule(b.channel) === "none") return noBatch(c); // a partner has one account for everything
   const f = await formOf(c);
   const amount = paise(f.amount, 1_000_000);
   if (!amount) return renderBatch(c, "Enter the amount you received, such as 1500.");
@@ -325,8 +327,8 @@ const readPartner = async (c: Ctx, f: BatchForm, id?: string) => {
 };
 admin.use("/partners/*", need("create"));
 admin.get("/partners", async (c) => {
-  const [partners, batches, ready, numbers, loose] = await Promise.all([adb(c).listPartners(), adb(c).listBatches(), adb(c).readyNumbers(), adb(c).partnerNumbers(), adb(c).activatedStock()]);
-  return c.html(partnersPage(view(c), partners, batches, ready, numbers, loose));
+  const [partners, batches, ready, numbers, loose, paid] = await Promise.all([adb(c).listPartners(), adb(c).listBatches(), adb(c).readyNumbers(), adb(c).partnerNumbers(), adb(c).activatedStock(), adb(c).allPaid()]);
+  return c.html(partnersPage(view(c), partners, batches, ready, numbers, loose, paid));
 });
 admin.get("/partners/new", (c) => c.html(newPartnerPage(view(c))));
 admin.post("/partners", async (c) => {
@@ -396,8 +398,8 @@ admin.post("/partners/give", needMoney, async (c) => {
 const renderPartner = async (c: Ctx, err?: string) => {
   const partner = await adb(c).getPartner(c.req.param("id") ?? "");
   if (!partner) return c.html(message(c, "Partner not found", "It may have been typed wrong.", "/admin/partners", "All partners"), 404);
-  const [batches, numbers] = await Promise.all([adb(c).partnerBatches(partner.id), adb(c).partnerNumbers(partner.id)]);
-  return c.html(partnerPage(view(c, err), partner, batches, numbers), err ? 400 : 200);
+  const [batches, numbers, payments] = await Promise.all([adb(c).partnerBatches(partner.id), adb(c).partnerNumbers(partner.id), adb(c).partnerPayments(partner.id)]);
+  return c.html(partnerPage(view(c, err), partner, batches, numbers, payments, partnerAccount(batches, adb(c).paidOf(payments)), `${c.env.ACCOUNT_ORIGIN}/partner`), err ? 400 : 200);
 };
 admin.get("/partners/:id", (c) => renderPartner(c));
 admin.post("/partners/:id", async (c) => {
@@ -407,6 +409,30 @@ admin.post("/partners/:id", async (c) => {
   await adb(c).updatePartner(id, input);
   await log(c, `Edited partner: ${input.name}`);
   return c.redirect(`/admin/partners/${id}?done=saved`);
+});
+// Their page, as they see it.
+admin.get("/partners/:id/page", needMoney, async (c) => {
+  const x = await adb(c).getPartner(c.req.param("id") ?? "");
+  if (!x) return renderPartner(c);
+  const [batches, numbers, payments, activity] = await Promise.all([adb(c).partnerBatches(x.id), adb(c).partnerNumbers(x.id), adb(c).partnerPayments(x.id), adb(c).partnerActivity(x.id, monthStart())]);
+  return c.html(partnerHomePage(c.get("user"), c.env.SITE_ORIGIN, x, partnerAccount(batches, adb(c).paidOf(payments)), batches, numbers, payments, activity, `/admin/partners/${x.id}`));
+});
+admin.post("/partners/:id/payments", needMoney, async (c) => {
+  const x = await adb(c).getPartner(c.req.param("id") ?? "");
+  if (!x) return renderPartner(c);
+  const f = await formOf(c);
+  const amount = paise(f.amount, 1_000_000);
+  if (f.direction !== "in" && f.direction !== "out") return renderPartner(c, "Choose who paid.");
+  if (!amount) return renderPartner(c, "Enter the amount, such as 1500.");
+  await adb(c).addPartnerPayment(x.id, f.direction, amount, cleanText(f.note, 120), c.get("user").email);
+  await log(c, f.direction === "in" ? `${x.name} paid ${rupees(amount)}` : `Paid ${rupees(amount)} to ${x.name}`);
+  return c.redirect(`/admin/partners/${x.id}?done=paid`);
+});
+admin.post("/partners/:id/payments/:key{[pb][0-9]+}/cancel", needMoney, async (c) => {
+  const x = await adb(c).getPartner(c.req.param("id") ?? "");
+  if (!x) return renderPartner(c);
+  if (await adb(c).cancelPartnerPayment(x.id, c.req.param("key") ?? "")) await log(c, `Cancelled a payment: ${x.name}`);
+  return c.redirect(`/admin/partners/${x.id}?done=cancelled`);
 });
 admin.post("/partners/:id/active", async (c) => {
   const partner = await adb(c).getPartner(c.req.param("id") ?? "");

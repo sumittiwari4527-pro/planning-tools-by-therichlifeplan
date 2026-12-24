@@ -16,6 +16,7 @@ import {
   startSession,
 } from "./auth";
 import admin, { adminAccess } from "./admin";
+import partner, { activePartner } from "./partner";
 import { createDb, SCAN_ACTIONS, type Db, type ScanAction, type Tag, type TagDetails, type TagPayment, type User } from "./db";
 import type { Env } from "./env";
 import { CHANNELS, consentWording } from "./consent";
@@ -103,6 +104,7 @@ app.use("/dev/*", csrf());
 
 app.get("/", (c) => c.redirect("/dashboard"));
 app.route("/admin", admin);
+app.route("/partner", partner);
 
 // ------------------------------------------------------------------ public scan page
 
@@ -598,7 +600,8 @@ app.get("/dashboard", async (c) => {
       c.env.SITE_ORIGIN,
       "offers" in c.req.query() ? "Your choice about offers is saved." : "cancelled" in c.req.query() ? "Links cancelled. Links you already sent no longer work. Share again to send a new one." : undefined,
       !!(await adminAccess(c.env, user.email)),
-      await offersFor(c, user)
+      await offersFor(c, user),
+      !!(await activePartner(c.env, user.email).catch(() => null))
     ));
 });
 

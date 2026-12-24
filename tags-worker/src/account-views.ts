@@ -326,7 +326,7 @@ const printedCard = (o: OrderSummary) => html`<article class="card stack">
   <p class="muted">Paid. We post these to your address. When they arrive, scan each one and tap <b>Activate</b> before sticking it.</p>
 </article>`;
 
-export const dashboardPage = (user: User, tags: Tag[], pending: PendingTag[], bulk: BulkOrder[], printed: OrderSummary[], siteOrigin: string, flash?: string, admin = false, offers?: Offers) => {
+export const dashboardPage = (user: User, tags: Tag[], pending: PendingTag[], bulk: BulkOrder[], printed: OrderSummary[], siteOrigin: string, flash?: string, admin = false, offers?: Offers, partner = false) => {
   const buyUrl = `${siteOrigin}/products/smart-parking-sticker`;
   const active = tags.filter((t) => t.status === "active").length;
   const toSetUp =
@@ -338,7 +338,7 @@ export const dashboardPage = (user: User, tags: Tag[], pending: PendingTag[], bu
     html`<div class="stack gap-lg">
       <div class="split" style="align-items:center">
         <div><h1>${firstName(user) ? `Hi, ${firstName(user)}` : "My account"}</h1><p class="muted" style="margin-top:6px;overflow-wrap:anywhere">Signed in as ${user.email}</p></div>
-        <div class="actions">${admin ? html`<a class="btn btn-line" href="/admin">Admin dashboard</a>` : ""}${nothing ? "" : html`<a class="btn btn-main" href="${buyUrl}">Buy more stickers</a>`}</div>
+        <div class="actions">${admin ? html`<a class="btn btn-line" href="/admin">Admin dashboard</a>` : ""}${partner ? html`<a class="btn btn-line" href="/partner">Partner page</a>` : ""}${nothing ? "" : html`<a class="btn btn-main" href="${buyUrl}">Buy more stickers</a>`}</div>
       </div>
       ${flash ? flashBox({ kind: "ok", text: flash }) : ""}
 

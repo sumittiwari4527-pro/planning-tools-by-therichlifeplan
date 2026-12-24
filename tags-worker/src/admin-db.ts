@@ -1,4 +1,5 @@
 // Database queries for the admin dashboard. Kept apart from db.ts so customer pages never depend on them.
+import type { PartnerPaid } from "./partner-account";
 import type { Tag } from "./db";
 import type { Consent } from "./consent";
 import { EXTRA_DAYS } from "./free-period";
@@ -41,6 +42,9 @@ export type KeepPayment = { tag_id: string; amount: number; currency: string; am
 export type BatchStats = Batch & BatchCounts & { counted: number; earned: number; due: number; /** What we owe the partner for free stickers. */ commission_earned: number; /** Sales or money exist, so the price can't change any more. */ locked: boolean };
 export type Partner = { id: string; name: string; kind: "shop" | "salesperson" | "other"; phone: string; email: string; note: string; active: number; created_by: string; created_at: number };
 export type PartnerInput = Pick<Partner, "name" | "kind" | "phone" | "email" | "note">;
+/** key is "p12" from partner_payments or "b5" from batch_payments (Paid now deals). */
+export type PartnerPayment = { key: string; direction: "in" | "out"; amount: number; note: string; created_by: string; created_at: number; cancelled_at: number | null };
+export type PartnerActivity = { month: number; latest: { serial: number; activated_at: number }[] };
 export type NumberRange = { key: string; first: number; last: number };
 export type RangeTag = { serial: number; blocked: number; activated: number; channel: string; batch: string; partner: string | null };
 export type BatchInput = Pick<Batch, "name" | "contact_name" | "contact_phone" | "note" | "customer_price" | "my_price" | "free_months" | "keep_price" | "keep_currency">;
@@ -200,7 +204,12 @@ export const createAdminDb = (db: D1Database) => ({
              COALESCE(SUM(CASE WHEN created_at >= ? THEN ${INR("orders")} END), 0) AS amount_month FROM orders`
         )
         .bind(monthStart),
-      db.prepare("SELECT COALESCE(SUM(amount), 0) AS month FROM batch_payments WHERE cancelled_at IS NULL AND created_at >= ?").bind(monthStart),
+      db
+        .prepare(
+          `SELECT (SELECT COALESCE(SUM(amount), 0) FROM batch_payments WHERE cancelled_at IS NULL AND created_at >= ?1)
+             + (SELECT COALESCE(SUM(amount), 0) FROM partner_payments WHERE direction = 'in' AND cancelled_at IS NULL AND created_at >= ?1) AS month`
+        )
+        .bind(monthStart),
       db.prepare(`SELECT COALESCE(SUM(${INR("tag_payments")}), 0) AS total, COALESCE(SUM(CASE WHEN paid_at >= ? THEN ${INR("tag_payments")} END), 0) AS month FROM tag_payments WHERE paid_at IS NOT NULL`).bind(monthStart),
     ]);
     return { tags: tags.results[0], orders: orders.results[0], receivedMonth: received.results[0].month, kept: kept.results[0] };
@@ -451,6 +460,51 @@ export const createAdminDb = (db: D1Database) => ({
   async partnerBatches(id: string) {
     const { results } = await db.prepare(`${batchSelect("partner")} ORDER BY batches.created_at DESC`).bind(id, id).all<Batch & BatchCounts>();
     return results.map(withMoney);
+  },
+  async partnerPayments(id: string) {
+    return (
+      await db
+        .prepare(
+          `SELECT 'p' || id AS key, direction, amount, note, created_by, created_at, cancelled_at FROM partner_payments WHERE partner_id = ?1
+           UNION ALL
+           SELECT 'b' || p.id, 'in', p.amount, p.note, p.created_by, p.created_at, p.cancelled_at FROM batches b JOIN batch_payments p ON p.batch_id = b.id WHERE b.partner_id = ?1
+           ORDER BY created_at DESC, key DESC`
+        )
+        .bind(id)
+        .all<PartnerPayment>()
+    ).results;
+  },
+  /** Totals from partner_payments only: batches already carry their own payments. */
+  paidOf(payments: PartnerPayment[]): PartnerPaid {
+    const sum = (d: "in" | "out") => payments.reduce((n, m) => n + (m.key[0] === "p" && m.direction === d && !m.cancelled_at ? m.amount : 0), 0);
+    return { in: sum("in"), out: sum("out") };
+  },
+  /** The same totals for every partner at once. */
+  async allPaid() {
+    const { results } = await db
+      .prepare("SELECT partner_id, SUM(CASE WHEN direction = 'in' THEN amount ELSE 0 END) AS paid_in, SUM(CASE WHEN direction = 'out' THEN amount ELSE 0 END) AS paid_out FROM partner_payments WHERE cancelled_at IS NULL GROUP BY partner_id")
+      .all<{ partner_id: string; paid_in: number; paid_out: number }>();
+    return new Map<string, PartnerPaid>(results.map((r) => [r.partner_id, { in: r.paid_in, out: r.paid_out }]));
+  },
+  async addPartnerPayment(id: string, direction: "in" | "out", amount: number, note: string, by: string) {
+    await db.prepare("INSERT INTO partner_payments (partner_id, direction, amount, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, direction, amount, note, by, now()).run();
+  },
+  async cancelPartnerPayment(id: string, key: string) {
+    const n = Number(key.slice(1));
+    const r = await (key[0] === "p"
+      ? db.prepare("UPDATE partner_payments SET cancelled_at = ? WHERE id = ? AND partner_id = ? AND cancelled_at IS NULL").bind(now(), n, id)
+      : db.prepare("UPDATE batch_payments SET cancelled_at = ? WHERE id = ? AND batch_id IN (SELECT id FROM batches WHERE partner_id = ?) AND cancelled_at IS NULL").bind(now(), n, id)
+    ).run();
+    return r.meta.changes > 0;
+  },
+  /** Numbers and dates only, because the partner sees this. */
+  async partnerActivity(id: string, monthStart: number): Promise<PartnerActivity> {
+    const from = "FROM batches CROSS JOIN tags ON tags.batch_id = batches.id WHERE batches.partner_id = ?1 AND tags.serial IS NOT NULL";
+    const [month, latest] = await db.batch<{ n: number; serial: number; activated_at: number }>([
+      db.prepare(`SELECT COUNT(*) AS n ${from} AND tags.activated_at >= ?2`).bind(id, monthStart),
+      db.prepare(`SELECT tags.serial, tags.activated_at ${from} AND tags.activated_at IS NOT NULL ORDER BY tags.activated_at DESC LIMIT 10`).bind(id),
+    ]);
+    return { month: month.results[0].n, latest: latest.results };
   },
   /** Numbers still with us and ready to give, per design. */
   async readyNumbers() {
