@@ -74,42 +74,65 @@ const withMoney = (b: Batch & BatchCounts): BatchStats => {
 /** Rupee value of a row in orders or tag_payments, whatever currency the customer paid in. */
 const INR = (t: string) => `COALESCE(${t}.amount_inr, CASE WHEN ${t}.currency = 'INR' THEN ${t}.amount ELSE 0 END)`;
 
-const BATCH_SELECT = `SELECT batches.*,
-  (SELECT COUNT(*) FROM tags WHERE tags.batch_id = batches.id AND ${ACTIVATED}) AS activated,
-  (SELECT COUNT(*) FROM tags WHERE tags.batch_id = batches.id AND tags.blocked_at IS NOT NULL) AS blocked,
-  (SELECT COALESCE(SUM(amount), 0) FROM batch_payments WHERE batch_id = batches.id AND cancelled_at IS NULL) AS received,
-  (SELECT COUNT(*) FROM tags WHERE tags.batch_id = batches.id AND free_until > unixepoch() * 1000 AND paid_at IS NULL) AS on_free,
-  (SELECT COUNT(*) FROM tags WHERE tags.batch_id = batches.id AND free_until <= unixepoch() * 1000 AND paid_at IS NULL) AS ended,
-  (SELECT COUNT(*) FROM tags WHERE tags.batch_id = batches.id AND paid_at IS NOT NULL) AS kept,
-  (SELECT COALESCE(SUM(${INR("p")}), 0) FROM tag_payments p JOIN tags t ON t.id = p.tag_id WHERE t.batch_id = batches.id AND p.paid_at IS NOT NULL) AS kept_amount
-  FROM batches`;
+/** Batches with their counts. `one` limits it to a single batch (its ID is then bound twice). */
+const batchSelect = (one = false) => `SELECT batches.*, COALESCE(c.activated, 0) AS activated, COALESCE(c.blocked, 0) AS blocked, COALESCE(c.on_free, 0) AS on_free,
+    COALESCE(c.ended, 0) AS ended, COALESCE(c.kept, 0) AS kept, COALESCE(c.kept_amount, 0) AS kept_amount,
+    (SELECT COALESCE(SUM(amount), 0) FROM batch_payments WHERE batch_id = batches.id AND cancelled_at IS NULL) AS received
+  FROM batches LEFT JOIN (
+    SELECT tags.batch_id, SUM(${ACTIVATED}) AS activated, SUM(tags.blocked_at IS NOT NULL) AS blocked,
+      SUM(COALESCE(tags.free_until, 0) > unixepoch() * 1000 AND tags.paid_at IS NULL) AS on_free,
+      SUM(tags.free_until IS NOT NULL AND tags.free_until <= unixepoch() * 1000 AND tags.paid_at IS NULL) AS ended,
+      SUM(tags.paid_at IS NOT NULL) AS kept, SUM(CASE WHEN p.paid_at IS NOT NULL THEN ${INR("p")} ELSE 0 END) AS kept_amount
+    FROM tags LEFT JOIN tag_payments p ON p.tag_id = tags.id WHERE ${one ? "tags.batch_id = ?" : "tags.batch_id IS NOT NULL"} GROUP BY tags.batch_id
+  ) c ON c.batch_id = batches.id ${one ? "WHERE batches.id = ?" : ""}`;
 
-// Everyone with an account, plus website buyers who have never signed in (matched by order email).
-const MY_ORDERS = "(o.id = p.key OR o.id IN (SELECT order_id FROM order_emails WHERE email = p.email))";
-const MY_TAGS = `(t.owner_id = p.user_id OR (t.owner_id IS NULL AND t.status != 'unactivated' AND t.order_id IN (SELECT o.id FROM orders o WHERE ${MY_ORDERS})))`;
-const CUSTOMERS = `WITH people AS (
-    SELECT id AS key, id AS user_id, COALESCE(name, '') AS name, email, created_at AS since,
-      COALESCE(NULLIF(country, ''), (SELECT country FROM tags WHERE owner_id = users.id AND country != '' LIMIT 1), '') AS country FROM users
+/**
+ * Everyone with an account, plus website buyers who have never signed in (matched by order email).
+ * Each table is read once and grouped, so the cost grows in line with the number of customers.
+ * Looking things up per customer instead makes it grow with the square: test/budget.test.mjs guards this.
+ */
+const CUSTOMERS = `WITH mail AS (
+    SELECT DISTINCT e.order_id, u.id AS key FROM order_emails e JOIN users u ON u.email = e.email
+  ), guest AS (
+    SELECT o.id, COALESCE((SELECT MIN(email) FROM order_emails WHERE order_id = o.id), '') AS email FROM orders o WHERE o.id NOT IN (SELECT order_id FROM mail)
+  ), owned AS (
+    SELECT order_id, key, '' AS email, 0 AS is_guest FROM mail
     UNION ALL
-    SELECT MIN(id), NULL, '', email, MIN(created_at), MAX(country) FROM (
-      SELECT o.id, o.created_at, o.country, COALESCE((SELECT MIN(email) FROM order_emails WHERE order_id = o.id), '') AS email FROM orders o
-      WHERE NOT EXISTS (SELECT 1 FROM order_emails e JOIN users u ON u.email = e.email WHERE e.order_id = o.id)
-    ) GROUP BY CASE WHEN email = '' THEN id ELSE email END
+    SELECT id, MIN(id) OVER (PARTITION BY CASE WHEN email = '' THEN id ELSE email END), email, 1 FROM guest
+  ), bought AS (
+    SELECT w.key, w.is_guest, w.email, SUM(${INR("o")}) AS paid, MIN(o.created_at) AS first_at, MAX(o.country) AS country, MAX(o.buyer_phone) AS phone
+    FROM owned w JOIN orders o ON o.id = w.order_id GROUP BY w.key
+  ), holds AS (
+    SELECT owner_id AS key, id AS tag_id FROM tags WHERE owner_id IS NOT NULL
+    UNION ALL
+    SELECT w.key, t.id FROM owned w JOIN tags t ON t.order_id = w.order_id WHERE +t.owner_id IS NULL AND t.status != 'unactivated'
+  ), has AS (
+    -- phone comes from the newest sticker that has one (SQLite takes it from the MAX row)
+    SELECT h.key, t.phone, MAX(CASE WHEN t.phone != '' THEN t.updated_at END), COUNT(*) AS stickers,
+      SUM(t.status = 'active' AND t.blocked_at IS NULL AND (t.paid_at IS NOT NULL OR t.free_until IS NULL OR t.free_until + ${EXTRA_DAYS * 86_400_000} > unixepoch() * 1000)) AS active,
+      SUM(t.paid_at IS NULL AND COALESCE(t.free_until, 0) > unixepoch() * 1000) AS on_free,
+      SUM(t.paid_at IS NULL AND t.free_until IS NOT NULL AND t.free_until <= unixepoch() * 1000) AS unpaid,
+      SUM(CASE WHEN k.paid_at IS NOT NULL THEN ${INR("k")} ELSE 0 END) AS kept
+    FROM holds h JOIN tags t ON t.id = h.tag_id LEFT JOIN tag_payments k ON k.tag_id = t.id GROUP BY h.key
+  ), said_email AS (SELECT user_id, granted, MAX(id) FROM consents WHERE channel = 'email' GROUP BY user_id
+  ), said_whatsapp AS (SELECT user_id, granted, MAX(id) FROM consents WHERE channel = 'whatsapp' GROUP BY user_id
+  ), people AS (
+    SELECT id AS key, id AS user_id, COALESCE(name, '') AS name, email, created_at AS since, country FROM users
+    UNION ALL
+    SELECT key, NULL, '', email, first_at, country FROM bought WHERE is_guest = 1
   ), customers AS (
-    SELECT p.*,
-      COALESCE((SELECT phone FROM tags t WHERE ${MY_TAGS} AND phone != '' ORDER BY t.updated_at DESC LIMIT 1),
-               (SELECT buyer_phone FROM orders o WHERE ${MY_ORDERS} AND buyer_phone != '' ORDER BY o.created_at DESC LIMIT 1), '') AS phone,
-      (SELECT COUNT(*) FROM tags t WHERE ${MY_TAGS}) AS stickers,
-      (SELECT COUNT(*) FROM tags t WHERE ${MY_TAGS} AND t.status = 'active' AND t.blocked_at IS NULL
-        AND (t.paid_at IS NOT NULL OR t.free_until IS NULL OR t.free_until + ${EXTRA_DAYS * 86_400_000} > unixepoch() * 1000)) AS active,
-      (SELECT COUNT(*) FROM tags t WHERE ${MY_TAGS} AND t.paid_at IS NULL AND t.free_until > unixepoch() * 1000) AS on_free,
-      (SELECT COUNT(*) FROM tags t WHERE ${MY_TAGS} AND t.paid_at IS NULL AND t.free_until <= unixepoch() * 1000) AS unpaid,
-      (SELECT COALESCE(SUM(${INR("o")}), 0) FROM orders o WHERE ${MY_ORDERS})
-        + (SELECT COALESCE(SUM(${INR("k")}), 0) FROM tag_payments k JOIN tags t ON t.id = k.tag_id WHERE k.paid_at IS NOT NULL AND ${MY_TAGS}) AS paid,
-      (SELECT granted FROM consents WHERE user_id = p.user_id AND channel = 'email' ORDER BY id DESC LIMIT 1) AS email_ok,
-      (SELECT granted FROM consents WHERE user_id = p.user_id AND channel = 'whatsapp' ORDER BY id DESC LIMIT 1) AS whatsapp_ok
-    FROM people p
+    SELECT p.key, p.user_id, p.name, p.email, p.since, COALESCE(NULLIF(p.country, ''), b.country, '') AS country,
+      COALESCE(NULLIF(h.phone, ''), b.phone, '') AS phone,
+      COALESCE(h.stickers, 0) AS stickers, COALESCE(h.active, 0) AS active, COALESCE(h.on_free, 0) AS on_free, COALESCE(h.unpaid, 0) AS unpaid,
+      COALESCE(b.paid, 0) + COALESCE(h.kept, 0) AS paid, e.granted AS email_ok, w.granted AS whatsapp_ok
+    FROM people p LEFT JOIN bought b ON b.key = p.key LEFT JOIN has h ON h.key = p.key
+      LEFT JOIN said_email e ON e.user_id = p.user_id LEFT JOIN said_whatsapp w ON w.user_id = p.user_id
   )`;
+
+// One customer's own orders and stickers, for their page. p has key, user_id and email.
+const MY_ORDERS = "o.id IN (SELECT p.key UNION SELECT order_id FROM order_emails WHERE email = p.email AND p.email != '')";
+const MY_TAGS = `t.id IN (SELECT id FROM tags WHERE owner_id = p.user_id
+    UNION SELECT x.id FROM orders o JOIN tags x ON x.order_id = o.id WHERE ${MY_ORDERS} AND +x.owner_id IS NULL AND x.status != 'unactivated')`;
 
 export const createAdminDb = (db: D1Database) => ({
   // ---------- team ----------
@@ -185,13 +208,13 @@ export const createAdminDb = (db: D1Database) => ({
     const digits = /^[+\d\s()-]{4,}$/.test(q) ? q.replace(/\D/g, "") : "";
     const { results } = await db
       .prepare(
-        `${CUSTOMERS} SELECT * FROM customers p WHERE ${CUSTOMER_FILTERS[filter]} AND (?6 = '' OR country = ?6) AND (?1 = ''
+        `${CUSTOMERS} SELECT * FROM customers WHERE ${CUSTOMER_FILTERS[filter]} AND (?6 = '' OR country = ?6) AND (?1 = ''
            OR INSTR(LOWER(name), ?1) OR INSTR(LOWER(email), ?1)
            OR (?3 != '' AND (INSTR(phone, ?3)
-             OR EXISTS (SELECT 1 FROM orders o WHERE ${MY_ORDERS} AND INSTR(o.buyer_phone, ?3))
-             OR EXISTS (SELECT 1 FROM tags t WHERE ${MY_TAGS} AND (INSTR(t.phone, ?3) OR INSTR(t.whatsapp_phone, ?3)))))
-           OR EXISTS (SELECT 1 FROM tags t WHERE ${MY_TAGS} AND (t.id = ?2
-             OR (t.vehicle_no != '' AND INSTR(LOWER(REPLACE(REPLACE(t.vehicle_no, ' ', ''), '-', '')), ?2)))))
+             OR key IN (SELECT w.key FROM owned w JOIN orders o ON o.id = w.order_id WHERE INSTR(o.buyer_phone, ?3))
+             OR key IN (SELECT h.key FROM holds h JOIN tags t ON t.id = h.tag_id WHERE INSTR(t.phone, ?3) OR INSTR(t.whatsapp_phone, ?3))))
+           OR key IN (SELECT h.key FROM holds h JOIN tags t ON t.id = h.tag_id WHERE t.id = ?2
+             OR (t.vehicle_no != '' AND INSTR(LOWER(REPLACE(REPLACE(t.vehicle_no, ' ', ''), '-', '')), ?2))))
          ORDER BY since DESC, key LIMIT ?4 OFFSET ?5`
       )
       .bind(text, compact, digits, limit, offset, country)
@@ -199,7 +222,7 @@ export const createAdminDb = (db: D1Database) => ({
     return results;
   },
   async customerCountries() {
-    const { results } = await db.prepare(`${CUSTOMERS} SELECT country, COUNT(*) AS n FROM customers WHERE country != '' GROUP BY country ORDER BY n DESC`).all<{ country: string; n: number }>();
+    const { results } = await db.prepare("SELECT country, COUNT(*) AS n FROM users WHERE country != '' GROUP BY country ORDER BY n DESC").all<{ country: string; n: number }>();
     return results;
   },
   /** People whose newest answer is yes, with the address they agreed for. */
@@ -274,11 +297,11 @@ export const createAdminDb = (db: D1Database) => ({
 
   // ---------- batches ----------
   async listBatches() {
-    const { results } = await db.prepare(`${BATCH_SELECT} ORDER BY batches.created_at DESC`).all<Batch & BatchCounts>();
+    const { results } = await db.prepare(`${batchSelect()} ORDER BY batches.created_at DESC`).all<Batch & BatchCounts>();
     return results.map(withMoney);
   },
   async getBatch(id: string) {
-    const row = await db.prepare(`${BATCH_SELECT} WHERE batches.id = ?`).bind(id).first<Batch & BatchCounts>();
+    const row = await db.prepare(batchSelect(true)).bind(id, id).first<Batch & BatchCounts>();
     return row ? withMoney(row) : null;
   },
   /** Saves the batch and all its stickers together, or nothing. */

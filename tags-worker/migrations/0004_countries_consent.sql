@@ -45,3 +45,7 @@ CREATE TABLE consents (
   created_at  INTEGER NOT NULL
 );
 CREATE INDEX consents_user ON consents(user_id, channel, id);
+
+-- Keep pages quick (and inside Cloudflare's daily read limit) as customers grow.
+CREATE INDEX users_email ON users(email);
+CREATE INDEX orders_created ON orders(created_at);

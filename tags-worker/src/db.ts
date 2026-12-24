@@ -203,7 +203,8 @@ export const createDb = (db: D1Database) => ({
   async pendingTagsForEmail(email: string) {
     const { results } = await db
       .prepare(
-        `SELECT tags.* FROM tags JOIN order_emails ON order_emails.order_id = tags.order_id
+        // CROSS JOIN keeps SQLite starting from this person's orders instead of every unused sticker.
+        `SELECT tags.* FROM order_emails CROSS JOIN tags ON tags.order_id = order_emails.order_id
          WHERE order_emails.email = ? AND tags.status = 'unactivated' AND tags.owner_id IS NULL
          ORDER BY tags.created_at DESC`
       )
@@ -217,7 +218,7 @@ export const createDb = (db: D1Database) => ({
     const { results } = await db
       .prepare(
         `SELECT orders.*, COUNT(tags.id) AS total, SUM(tags.status != 'unactivated') AS set_up
-         FROM orders JOIN order_emails ON order_emails.order_id = orders.id
+         FROM order_emails CROSS JOIN orders ON orders.id = order_emails.order_id
          LEFT JOIN tags ON tags.order_id = orders.id
          WHERE order_emails.email = ?
          GROUP BY orders.id ORDER BY orders.created_at DESC`
@@ -268,7 +269,7 @@ export const createDb = (db: D1Database) => ({
     const result = await db
       .prepare(
         `UPDATE tags SET owner_id = ?, updated_at = ?
-         WHERE owner_id IS NULL AND status != 'unactivated'
+         WHERE +owner_id IS NULL AND status != 'unactivated' -- the + stops it reading every sticker without an owner
            AND order_id IN (SELECT order_id FROM order_emails WHERE email = ?)`
       )
       .bind(ownerId, now(), email.toLowerCase())
