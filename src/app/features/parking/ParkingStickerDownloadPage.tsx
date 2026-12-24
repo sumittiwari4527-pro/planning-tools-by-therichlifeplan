@@ -18,12 +18,15 @@ const TAG_ID = /^[2-9a-hjkmnp-z]{8}$/;
 const BATCH_MAX = 500; // same as the admin dashboard
 
 /** Download page linked from the dashboard. One sticker: ?tag=k7x9m2qa&theme=lime. A whole order: ?tag=id1,id2,…
- * The admin dashboard uses #batch=1&theme=…&tag=… instead, because a long list doesn't fit in a normal link. */
+ * The admin dashboard uses #batch=1&theme=…&tag=…&no=… instead, because a long list doesn't fit in a normal link.
+ * no= holds the small number printed on each bulk sticker, in the same order as the IDs. */
 export function ParkingStickerDownloadPage() {
   const params = useMemo(() => new URLSearchParams(window.location.hash.includes("batch=1") ? window.location.hash.slice(1) : window.location.search), []);
   const isBatch = params.get("batch") === "1";
   const tagIds = useMemo(() => [...new Set((params.get("tag") || "").toLowerCase().split(",").filter(Boolean))], [params]);
   const tagId = tagIds[0] || "";
+  const numbers = useMemo(() => (isBatch ? (params.get("no") || "").split(",").map((n) => Number(n) || undefined) : []), [params, isBatch]);
+  const numbersOk = !params.get("no") || (numbers.length === tagIds.length && numbers.every((n) => n === undefined || (Number.isInteger(n) && n > 0)));
   const [ordered] = useState<StickerTheme>(() => {
     const wanted = params.get("theme") || "";
     return isStickerTheme(wanted) ? wanted : "lime";
@@ -34,25 +37,25 @@ export function ParkingStickerDownloadPage() {
   const [preview, setPreview] = useState("");
   const [saving, setSaving] = useState<"" | "home" | "shop">("");
   const [error, setError] = useState("");
-  const valid = tagsEnabled() && tagIds.length > 0 && tagIds.length <= (isBatch ? BATCH_MAX : TAG_MAX_QUANTITY) && tagIds.every((id) => TAG_ID.test(id));
+  const valid = tagsEnabled() && numbersOk && tagIds.length > 0 && tagIds.length <= (isBatch ? BATCH_MAX : TAG_MAX_QUANTITY) && tagIds.every((id) => TAG_ID.test(id));
 
   useEffect(() => {
     if (!valid) return;
     let active = true;
     setPreview("");
-    buildStickerForUrl(tagScanUrl(tagId), theme)
+    buildStickerForUrl(tagScanUrl(tagId), theme, numbers[0])
       .then((url) => active && setPreview(url))
       .catch(() => active && setError("We couldn't build the sticker. Please refresh the page."));
     return () => {
       active = false;
     };
-  }, [tagId, theme, valid]);
+  }, [tagId, theme, valid, numbers]);
 
   const download = async (mode: "home" | "shop") => {
     setSaving(mode);
     setError("");
     try {
-      await downloadStickersPdf(tagIds.map((id) => ({ id, url: tagScanUrl(id) })), theme, mode);
+      await downloadStickersPdf(tagIds.map((id, i) => ({ id, url: tagScanUrl(id), number: numbers[i] })), theme, mode);
     } catch (pdfError) {
       console.error("Couldn't build the PDF", pdfError);
       setError("We couldn't make the PDF. Please try again.");
@@ -74,7 +77,7 @@ export function ParkingStickerDownloadPage() {
         ) : (
           <>
             <p className="mt-3 text-sm leading-6 text-[#6b7a99]">
-              {tagIds.length > 1 ? "Each sticker has its own QR. This is the first one." : <>Sticker ID <b className="text-[#0f1523]">{tagId}</b>.</>} The QR never changes, so you can update your details in the dashboard without reprinting.
+              {tagIds.length > 1 ? `Each sticker has its own QR${numbers.some(Boolean) ? " and a small number" : ""}. This is the first one.` : <>Sticker ID <b className="text-[#0f1523]">{tagId}</b>.</>} The QR never changes, so you can update your details in the dashboard without reprinting.
             </p>
 
             <div className="mt-6 inline-flex max-w-full flex-wrap justify-center rounded-2xl border border-[#dbe2ec] p-1">

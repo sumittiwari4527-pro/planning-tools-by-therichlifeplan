@@ -5,12 +5,15 @@ import { EXTRA_DAYS } from "./free-period";
 import { PRODUCT_IDS, type Market } from "./markets";
 import { now, randomId } from "./util";
 
-export const CHANNELS = ["amazon", "shop", "society", "free", "website", "other"] as const;
+export const CHANNELS = ["stock", "amazon", "shop", "society", "free", "website", "other"] as const;
 export type Channel = (typeof CHANNELS)[number];
+/** What was agreed when stickers were given to a partner, and the channel their batch gets. */
+export const DEALS = { now: "shop_paid", later: "shop", free: "free" } as const;
+export type Deal = keyof typeof DEALS;
 
 /** When a sticker in a batch counts as sold. */
 export const saleRule = (channel: string): "report" | "activation" | "upfront" | "none" =>
-  channel === "amazon" ? "report" : channel === "shop" ? "activation" : channel === "free" || channel === "website" ? "none" : "upfront";
+  channel === "amazon" ? "report" : channel === "shop" ? "activation" : channel === "free" || channel === "website" || channel === "stock" ? "none" : "upfront";
 
 export type Batch = {
   id: string;
@@ -30,16 +33,22 @@ export type Batch = {
   free_months: number;
   keep_price: number;
   keep_currency: string;
+  partner_id: string | null;
+  commission: number;
 };
 type BatchCounts = { activated: number; blocked: number; received: number; on_free: number; kept: number; ended: number; kept_amount: number };
 export type KeepPayment = { tag_id: string; amount: number; currency: string; amount_inr: number | null; payment_id: string; paid_at: number };
-export type BatchStats = Batch & BatchCounts & { counted: number; earned: number; due: number };
+export type BatchStats = Batch & BatchCounts & { counted: number; earned: number; due: number; /** What we owe the partner for free stickers. */ commission_earned: number; /** Sales or money exist, so the price can't change any more. */ locked: boolean };
+export type Partner = { id: string; name: string; kind: "shop" | "salesperson" | "other"; phone: string; email: string; note: string; active: number; created_by: string; created_at: number };
+export type PartnerInput = Pick<Partner, "name" | "kind" | "phone" | "email" | "note">;
+export type NumberRange = { key: string; first: number; last: number };
+export type RangeTag = { serial: number; blocked: number; activated: number; channel: string; batch: string; partner: string | null };
 export type BatchInput = Pick<Batch, "name" | "contact_name" | "contact_phone" | "note" | "customer_price" | "my_price" | "free_months" | "keep_price" | "keep_currency">;
 export type Payment = { id: number; batch_id: string; amount: number; note: string; created_by: string; created_at: number; cancelled_at: number | null };
 export type Staff = { email: string; role: "admin" | "manager"; can_create: number; can_money: number; can_stickers: number; added_by: string; created_at: number };
 export type Refund = { id: string; payment_id: string; order_id: string; tag_id: string | null; amount: number; currency: string; amount_inr: number; full: number; created_at: number };
 export type AdminOrder = { refunded_inr: number; refund_state: number | null; country: string; currency: string; amount_inr: number | null; id: string; payment_id: string; delivery: string; theme: string; quantity: number; amount: number; buyer_phone: string; created_at: number; emails: string | null; set_up: number; total: number };
-export type AdminTag = Tag & { blocked_at: number | null };
+export type AdminTag = Tag & { blocked_at: number | null; serial: number | null; batch_name?: string | null };
 export type Customer = {
   /** Account ID, or an order ID for a buyer who has never signed in. */
   key: string;
@@ -69,14 +78,15 @@ const withMoney = (b: Batch & BatchCounts): BatchStats => {
   const rule = saleRule(b.channel);
   const counted = rule === "report" ? Math.max(0, b.sold - b.returned) : rule === "activation" ? b.activated : rule === "upfront" ? b.quantity : 0;
   const earned = counted * b.my_price;
-  return { ...b, counted, earned, due: earned - b.received };
+  const locked = b.channel === "free" ? b.kept > 0 : b.my_price > 0 && (rule === "upfront" ? b.received > 0 : counted > 0);
+  return { ...b, counted, earned, due: earned - b.received, commission_earned: b.kept * b.commission, locked };
 };
 
 /** Rupee value of a row in orders or tag_payments, whatever currency was paid, minus what was refunded. */
 const INR = (t: string) => `(COALESCE(${t}.amount_inr, CASE WHEN ${t}.currency = 'INR' THEN ${t}.amount ELSE 0 END) - ${t}.refunded_inr)`;
 
-/** Batches with their counts. `one` limits it to a single batch (its ID is then bound twice). */
-const batchSelect = (one = false) => `SELECT batches.*, COALESCE(c.activated, 0) AS activated, COALESCE(c.blocked, 0) AS blocked, COALESCE(c.on_free, 0) AS on_free,
+/** Batches with their counts: all of them, one, or one partner's (the ID is then bound twice). */
+const batchSelect = (only?: "one" | "partner") => `SELECT batches.*, COALESCE(c.activated, 0) AS activated, COALESCE(c.blocked, 0) AS blocked, COALESCE(c.on_free, 0) AS on_free,
     COALESCE(c.ended, 0) AS ended, COALESCE(c.kept, 0) AS kept, COALESCE(c.kept_amount, 0) AS kept_amount,
     (SELECT COALESCE(SUM(amount), 0) FROM batch_payments WHERE batch_id = batches.id AND cancelled_at IS NULL) AS received
   FROM batches LEFT JOIN (
@@ -84,8 +94,15 @@ const batchSelect = (one = false) => `SELECT batches.*, COALESCE(c.activated, 0)
       SUM(COALESCE(tags.free_until, 0) > unixepoch() * 1000 AND tags.paid_at IS NULL AND tags.refunded_at IS NULL) AS on_free,
       SUM(tags.paid_at IS NULL AND (tags.refunded_at IS NOT NULL OR (tags.free_until IS NOT NULL AND tags.free_until <= unixepoch() * 1000))) AS ended,
       SUM(tags.paid_at IS NOT NULL) AS kept, SUM(CASE WHEN p.paid_at IS NOT NULL THEN ${INR("p")} ELSE 0 END) AS kept_amount
-    FROM tags LEFT JOIN tag_payments p ON p.tag_id = tags.id WHERE ${one ? "tags.batch_id = ?" : "tags.batch_id IS NOT NULL"} GROUP BY tags.batch_id
-  ) c ON c.batch_id = batches.id ${one ? "WHERE batches.id = ?" : ""}`;
+    FROM tags LEFT JOIN tag_payments p ON p.tag_id = tags.id WHERE ${only === "one" ? "tags.batch_id = ?" : only ? "tags.batch_id IN (SELECT id FROM batches WHERE partner_id = ?)" : "tags.batch_id IS NOT NULL"} GROUP BY tags.batch_id
+  ) c ON c.batch_id = batches.id ${only === "one" ? "WHERE batches.id = ?" : only ? "WHERE batches.partner_id = ?" : ""}`;
+
+/** Turns stickers into ranges such as 31 to 60. Neighbouring numbers with the same key join up.
+ * CROSS JOIN makes the database start from the few matching batches instead of reading every sticker. */
+const rangesOf = (key: string, where: string) => `SELECT key, MIN(serial) AS first, MAX(serial) AS last FROM (
+    SELECT ${key} AS key, tags.serial, tags.serial - ROW_NUMBER() OVER (PARTITION BY ${key} ORDER BY tags.serial) AS run
+    FROM batches CROSS JOIN tags ON tags.batch_id = batches.id WHERE tags.serial IS NOT NULL AND ${where}
+  ) GROUP BY key, run ORDER BY first`;
 
 /**
  * Everyone with an account, plus website buyers who have never signed in (matched by order email).
@@ -321,7 +338,7 @@ export const createAdminDb = (db: D1Database) => ({
     return results.map(withMoney);
   },
   async getBatch(id: string) {
-    const row = await db.prepare(batchSelect(true)).bind(id, id).first<Batch & BatchCounts>();
+    const row = await db.prepare(batchSelect("one")).bind(id, id).first<Batch & BatchCounts>();
     return row ? withMoney(row) : null;
   },
   /** Saves the batch and all its stickers together, or nothing. */
@@ -337,28 +354,34 @@ export const createAdminDb = (db: D1Database) => ({
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(id, input.name, input.channel, input.theme, input.quantity, ts, input.contact_name, input.contact_phone, input.note, input.customer_price, input.my_price, input.created_by, input.free_months, input.keep_price, input.keep_currency),
+      // Takes the next numbers. All of this is one transaction, so two batches can never share one.
+      db.prepare("UPDATE sticker_counter SET last = last + ?").bind(input.quantity),
       // One statement for any size: the IDs travel as a JSON list.
       db
-        .prepare("INSERT INTO tags (id, batch_id, theme, created_at, updated_at) SELECT value, ?, ?, ?, ? FROM json_each(?)")
-        .bind(id, input.theme, ts, ts, JSON.stringify([...ids])),
+        .prepare(
+          `INSERT INTO tags (id, batch_id, print_batch, serial, theme, created_at, updated_at)
+           SELECT value, ?1, ?1, (SELECT last FROM sticker_counter) - ?2 + key + 1, ?3, ?4, ?4 FROM json_each(?5)`
+        )
+        .bind(id, input.quantity, input.theme, ts, JSON.stringify([...ids])),
     ]);
     return id;
   },
-  async updateBatch(id: string, input: BatchInput, money: boolean) {
+  async updateBatch(id: string, input: BatchInput & { commission: number }, money: boolean) {
     await db
       .prepare(
-        `UPDATE batches SET name = ?, contact_name = ?, contact_phone = ?, note = ?${money ? ", customer_price = ?, my_price = ?, free_months = ?, keep_price = ?, keep_currency = ?" : ""} WHERE id = ?`
+        `UPDATE batches SET name = ?, contact_name = ?, contact_phone = ?, note = ?${money ? ", customer_price = ?, my_price = ?, free_months = ?, keep_price = ?, keep_currency = ?, commission = ?" : ""} WHERE id = ?`
       )
-      .bind(input.name, input.contact_name, input.contact_phone, input.note, ...(money ? [input.customer_price, input.my_price, input.free_months, input.keep_price, input.keep_currency] : []), id)
+      .bind(input.name, input.contact_name, input.contact_phone, input.note, ...(money ? [input.customer_price, input.my_price, input.free_months, input.keep_price, input.keep_currency, input.commission] : []), id)
       .run();
   },
   async setSold(id: string, sold: number, returned: number) {
     await db.prepare("UPDATE batches SET sold = ?, returned = ? WHERE id = ?").bind(sold, returned, id).run();
   },
-  /** Removes a batch and its stickers for good. Does nothing if one was activated, or a sale or payment is recorded. */
+  /** Removes a batch and its stickers for good. Does nothing if one was activated or given to a partner, or a sale or payment is recorded. */
   async deleteBatch(id: string) {
     // Checked inside every statement, so a sticker activated at the same moment is never lost.
-    const unused = `EXISTS (SELECT 1 FROM batches b WHERE b.id = ?1 AND b.sold = 0)
+    const unused = `EXISTS (SELECT 1 FROM batches b WHERE b.id = ?1 AND b.sold = 0 AND b.partner_id IS NULL)
+      AND NOT EXISTS (SELECT 1 FROM tags WHERE tags.print_batch = ?1 AND tags.batch_id != ?1)
       AND NOT EXISTS (SELECT 1 FROM tags WHERE tags.batch_id = ?1 AND ${ACTIVATED})
       AND NOT EXISTS (SELECT 1 FROM batch_payments p WHERE p.batch_id = ?1 AND p.cancelled_at IS NULL)`;
     const results = await db.batch([
@@ -370,7 +393,11 @@ export const createAdminDb = (db: D1Database) => ({
     return results[3].meta.changes > 0;
   },
   async batchTags(id: string) {
-    return (await db.prepare("SELECT * FROM tags WHERE batch_id = ? ORDER BY id").bind(id).all<AdminTag>()).results;
+    return (await db.prepare("SELECT * FROM tags WHERE batch_id = ? ORDER BY serial, id").bind(id).all<AdminTag>()).results;
+  },
+  /** Everything printed in this batch, wherever it is now. Batches from before numbers have none. */
+  async printedTags(id: string) {
+    return (await db.prepare("SELECT * FROM tags WHERE print_batch = ? ORDER BY serial").bind(id).all<AdminTag>()).results;
   },
   /** Turns every sticker nobody has activated off or back on. */
   async blockUnused(id: string, block: boolean) {
@@ -400,12 +427,113 @@ export const createAdminDb = (db: D1Database) => ({
     return r.meta.changes > 0;
   },
 
+  // ---------- partners ----------
+  async listPartners() {
+    return (await db.prepare("SELECT * FROM partners ORDER BY active DESC, name COLLATE NOCASE").all<Partner>()).results;
+  },
+  async getPartner(id: string) {
+    return db.prepare("SELECT * FROM partners WHERE id = ?").bind(id).first<Partner>();
+  },
+  async partnerByEmail(email: string) {
+    return db.prepare("SELECT * FROM partners WHERE email = ? AND email != ''").bind(email).first<Partner>();
+  },
+  async addPartner(p: PartnerInput, by: string) {
+    const id = `p_${randomId(8)}`;
+    await db.prepare("INSERT INTO partners (id, name, kind, phone, email, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, p.name, p.kind, p.phone, p.email, p.note, by, now()).run();
+    return id;
+  },
+  async updatePartner(id: string, p: PartnerInput) {
+    await db.prepare("UPDATE partners SET name = ?, kind = ?, phone = ?, email = ?, note = ? WHERE id = ?").bind(p.name, p.kind, p.phone, p.email, p.note, id).run();
+  },
+  async setPartnerActive(id: string, active: boolean) {
+    await db.prepare("UPDATE partners SET active = ? WHERE id = ?").bind(active ? 1 : 0, id).run();
+  },
+  async partnerBatches(id: string) {
+    const { results } = await db.prepare(`${batchSelect("partner")} ORDER BY batches.created_at DESC`).bind(id, id).all<Batch & BatchCounts>();
+    return results.map(withMoney);
+  },
+  /** Numbers still with us and ready to give, per design. */
+  async readyNumbers() {
+    return (await db.prepare(rangesOf("tags.theme", `batches.channel = 'stock' AND tags.blocked_at IS NULL AND NOT ${ACTIVATED}`)).all<NumberRange>()).results;
+  },
+  /** Numbers in each partner batch. key is the batch ID. */
+  async partnerNumbers(partnerId?: string) {
+    const q = db.prepare(rangesOf("tags.batch_id", partnerId ? "batches.partner_id = ?" : "batches.partner_id IS NOT NULL"));
+    return (await (partnerId ? q.bind(partnerId) : q).all<NumberRange>()).results;
+  },
+  /** Activated although we never recorded who took them. */
+  async activatedStock() {
+    return (await db.prepare(`SELECT tags.id, tags.serial FROM batches CROSS JOIN tags ON tags.batch_id = batches.id WHERE batches.channel = 'stock' AND ${ACTIVATED} ORDER BY tags.serial LIMIT 50`).all<{ id: string; serial: number }>()).results;
+  },
+  async rangeTags(first: number, last: number) {
+    return (
+      await db
+        .prepare(
+          `SELECT tags.serial, tags.blocked_at IS NOT NULL AS blocked, ${ACTIVATED} AS activated, b.channel, b.name AS batch, p.name AS partner
+           FROM tags JOIN batches b ON b.id = tags.batch_id LEFT JOIN partners p ON p.id = b.partner_id WHERE tags.serial BETWEEN ? AND ? ORDER BY tags.serial`
+        )
+        .bind(first, last)
+        .all<RangeTag>()
+    ).results;
+  },
+  /**
+   * Gives a range of stock to a partner: a new batch holds the deal, and the stickers move into it.
+   * All or nothing. If any sticker was given, turned off or (for free deals) activated a moment ago, nothing happens.
+   */
+  async giveStickers(g: { partner: Partner; first: number; last: number; deal: Deal; customer_price: number; my_price: number; commission: number; free_months: number; keep_price: number; keep_currency: string; name: string; note: string; by: string }) {
+    const ts = now();
+    const id = `b_${new Date(ts).toISOString().slice(0, 10).replace(/-/g, "")}_${randomId(5)}`;
+    const count = g.last - g.first + 1;
+    const made = "EXISTS (SELECT 1 FROM batches WHERE id = ?1)";
+    const results = await db.batch([
+      db
+        .prepare(
+          `INSERT INTO batches (id, name, channel, theme, quantity, created_at, contact_name, contact_phone, note, customer_price, my_price, created_by, free_months, keep_price, keep_currency, partner_id, commission)
+           SELECT ?1, ?2, ?3, MIN(tags.theme), COUNT(*), ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15
+           FROM tags JOIN batches b ON b.id = tags.batch_id
+           WHERE tags.serial BETWEEN ?16 AND ?17 AND b.channel = 'stock' AND tags.blocked_at IS NULL${g.deal === "free" ? ` AND NOT ${ACTIVATED}` : ""}
+           HAVING COUNT(*) = ?18`
+        )
+        .bind(id, g.name, DEALS[g.deal], ts, g.partner.name, g.partner.phone, g.note, g.customer_price, g.my_price, g.by, g.free_months, g.keep_price, g.keep_currency, g.partner.id, g.commission, g.first, g.last, count),
+      db
+        .prepare(
+          `UPDATE batches SET quantity = quantity - (SELECT COUNT(*) FROM tags WHERE serial BETWEEN ?2 AND ?3 AND batch_id = batches.id)
+           WHERE ${made} AND id IN (SELECT batch_id FROM tags WHERE serial BETWEEN ?2 AND ?3)`
+        )
+        .bind(id, g.first, g.last),
+      db.prepare(`UPDATE tags SET batch_id = ?1 WHERE serial BETWEEN ?2 AND ?3 AND ${made}`).bind(id, g.first, g.last),
+      ...(g.deal === "now" && g.my_price
+        ? [db.prepare(`INSERT INTO batch_payments (batch_id, amount, note, created_by, created_at) SELECT ?1, ?2, 'Paid when taking the stickers', ?3, ?4 WHERE ${made}`).bind(id, g.my_price * count, g.by, ts)]
+        : []),
+    ]);
+    return results[0].meta.changes ? id : null;
+  },
+  /** Unused stickers go back to the stock they were printed in. Activated ones stay with the partner for good. */
+  async takeBack(batchId: string, first: number, last: number) {
+    const mine = `tags.batch_id = ?1 AND tags.serial BETWEEN ?2 AND ?3 AND NOT ${ACTIVATED}`;
+    const results = await db.batch([
+      db
+        .prepare(
+          `UPDATE batches SET quantity = quantity + (CASE WHEN id = ?1 THEN -1 ELSE 1 END) * (SELECT COUNT(*) FROM tags WHERE ${mine} AND (batches.id = ?1 OR tags.print_batch = batches.id))
+           WHERE EXISTS (SELECT 1 FROM batches x WHERE x.id = ?1 AND x.partner_id IS NOT NULL) AND (id = ?1 OR id IN (SELECT print_batch FROM tags WHERE ${mine}))`
+        )
+        .bind(batchId, first, last),
+      db.prepare(`UPDATE tags SET batch_id = print_batch WHERE ${mine} AND EXISTS (SELECT 1 FROM batches x WHERE x.id = ?1 AND x.partner_id IS NOT NULL)`).bind(batchId, first, last),
+    ]);
+    return results[1].meta.changes;
+  },
+  /** Turns off lost stickers in a range. Active customers aren't touched. */
+  async blockRange(batchId: string, first: number, last: number) {
+    const r = await db.prepare(`UPDATE tags SET blocked_at = ?1, updated_at = ?1 WHERE batch_id = ?2 AND serial BETWEEN ?3 AND ?4 AND blocked_at IS NULL AND NOT ${ACTIVATED}`).bind(now(), batchId, first, last).run();
+    return r.meta.changes;
+  },
+
   // ---------- stickers ----------
   async findStickers(q: string) {
     const plain = q.replace(/[\s-]/g, "");
     const { results } = await db
-      .prepare(`SELECT * FROM tags WHERE id = ? OR (vehicle_no != '' AND REPLACE(REPLACE(vehicle_no, ' ', ''), '-', '') = ?) LIMIT 20`)
-      .bind(plain.toLowerCase(), plain.toUpperCase())
+      .prepare(`SELECT tags.*, batches.name AS batch_name FROM tags LEFT JOIN batches ON batches.id = tags.batch_id WHERE tags.id = ? OR tags.serial = ? OR (vehicle_no != '' AND REPLACE(REPLACE(vehicle_no, ' ', ''), '-', '') = ?) LIMIT 20`)
+      .bind(plain.toLowerCase(), /^\d{1,9}$/.test(plain) ? Number(plain) : null, plain.toUpperCase())
       .all<AdminTag>();
     return results;
   },

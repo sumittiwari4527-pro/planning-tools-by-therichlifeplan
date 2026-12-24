@@ -253,3 +253,88 @@ test("refunds: a free sticker's payment, in dollars", async () => {
   assert.match((await owner.get("/admin/customers?show=unpaid")).text, /sam@example\.com/);
   assert.equal((await owner.get("/admin/stickers?q=" + id)).status, 200);
 });
+
+test("partners: print stock first, give it out, sell, take back, and never mix up who sold what", async () => {
+  const one = (sql) => app.db.query(sql)[0];
+  // An older sticker, made before numbers existed.
+  app.db.sql(`INSERT INTO batches (id, name, channel, theme, quantity, created_at) VALUES ('old', 'Old', 'free', 'lime', 1, 1);
+    INSERT INTO tags (id, batch_id, theme, created_at, updated_at) VALUES ('22222222', 'old', 'lime', 1, 1);`);
+  const { id: stock, stickers } = await batch({ channel: "stock", quantity: "20" });
+  const first = one(`SELECT MIN(serial) AS n FROM tags WHERE batch_id = '${stock}'`).n;
+  const no = (i) => String(first + i).padStart(4, "0"); // the i-th sticker of this print run, from 0
+  assert.match((await owner.get(`/admin/batches/${stock}`)).text, new RegExp(`no=${Array.from({ length: 20 }, (_, i) => first + i).join(",")}"`), "print file has the numbers in order");
+
+  const add = async (name, kind, email = "") => (await owner.post("/admin/partners", { name, kind, email })).to.match(/p_\w+/)[0];
+  const sharma = await add("Sharma Auto", "shop", "Sharma@example.com");
+  const ravi = await add("Ravi", "salesperson");
+  assert.match((await owner.post("/admin/partners", { name: "Copy", kind: "shop", email: "sharma@example.com" })).text, /already uses that email/);
+
+  const give = (partner, from, to, deal) => owner.post("/admin/partners/give", { partner, from: no(from), to: no(to), ...deal });
+  const later = { deal: "later", customer_price: "299", keeps: "50" };
+  const handed = async (partner) => (await owner.get(`/admin/partners/${partner}`)).text.match(/batches\/(b_\w+)/)[1];
+  assert.equal((await give(sharma, 0, 9, later)).status, 302);
+  const lot = await handed(sharma);
+  assert.match((await give(ravi, 8, 12, later)).text, new RegExp(`Nothing was given. ${no(8)} to ${no(9)}: already with Sharma Auto`));
+  assert.match((await give(ravi, 18, 25, later)).text, /not made yet/);
+  assert.deepEqual(app.db.query(`SELECT quantity AS q FROM batches WHERE id IN ('${stock}', '${lot}') ORDER BY quantity`), [{ q: 10 }, { q: 10 }]);
+
+  // Two customers activate. The customer's page is the same as for any other sticker.
+  const buyer = await app.person("partner-buyer@example.com");
+  for (const i of [0, 1]) assert.equal((await buyer.post(`/activate/${stickers[i]}`, details())).status, 302);
+  assert.match(await app.scan(stickers[0]), /Call owner/);
+  assert.match((await owner.get(`/admin/partners/${sharma}`)).text, /Owes you ₹498/);
+
+  // The price is fixed after the first sale.
+  await owner.post(`/admin/batches/${lot}`, { name: "Sharma lot", customer_price: "999", my_price: "1" });
+  assert.deepEqual(one(`SELECT customer_price, my_price FROM batches WHERE id = '${lot}'`), { customer_price: 29900, my_price: 24900 });
+  // A sticker passed to someone else is still one sale.
+  app.db.sql(`UPDATE tags SET status = 'unactivated', activated_at = NULL WHERE id = '${stickers[1]}'`);
+  const range = (from, to, action) => owner.post(`/admin/batches/${lot}/numbers`, { from: no(from), to: no(to), action });
+  assert.match((await range(0, 4, "back")).to, /n=3&of=5/, "activated stickers stay with the partner who sold them");
+  assert.deepEqual(app.db.query(`SELECT id, quantity AS q FROM batches WHERE id IN ('${stock}', '${lot}') ORDER BY quantity`), [{ id: lot, q: 7 }, { id: stock, q: 13 }]);
+  assert.match((await owner.get(`/admin/partners/${sharma}`)).text, /Owes you ₹498/);
+  assert.match((await range(9, 9, "lost")).to, /n=1/);
+  assert.equal((await (await app.person("finder@example.com")).post(`/activate/${stickers[9]}`, details())).status !== 302, true, "a lost sticker can't be activated");
+
+  // Returned stickers go to someone else, free for customers.
+  assert.match((await give(ravi, 2, 4, { deal: "free", free_months: "2", keep_price: "399", commission: "500" })).text, /can&#39;t be more/);
+  assert.equal((await give(ravi, 2, 4, { deal: "free", free_months: "2", keep_price: "399", commission: "40" })).status, 302);
+  assert.match(await app.scan(stickers[2]), /Free for 2 months[\s\S]*₹399 once/);
+  const free = await app.person("free-buyer@example.com");
+  assert.equal((await free.post(`/activate/${stickers[2]}`, details({ terms: "2:39900:INR" }))).status, 302);
+  assert.doesNotMatch((await owner.get(`/admin/partners/${ravi}`)).text, /commission from/, "no commission before the customer pays");
+  app.db.sql(`UPDATE tags SET paid_at = 1 WHERE id = '${stickers[2]}'`);
+  assert.match((await owner.get(`/admin/partners/${ravi}`)).text, /₹40<\/b> commission from 1 customer/);
+
+  // Forgot to record it: works for the customer, shows up, and can still be credited, but not as free.
+  assert.equal((await buyer.post(`/activate/${stickers[15]}`, details())).status, 302);
+  assert.match((await owner.get("/admin/partners")).text, new RegExp(`not handed out:</b>[\\s\\S]*${no(15)}`));
+  assert.match((await give(ravi, 15, 15, { deal: "free", free_months: "2", keep_price: "399" })).text, /already activated/);
+  // Paid now records the money straight away.
+  assert.equal((await give(ravi, 14, 16, { ...later, deal: "now" })).status, 302);
+  assert.equal(one("SELECT amount FROM batch_payments ORDER BY id DESC LIMIT 1").amount, 3 * 24900);
+  assert.match((await owner.get(`/admin/partners/${ravi}`)).text, /₹0<\/b>/);
+
+  // Deleting: never while partners have stickers, and a number is never used again.
+  assert.equal((await owner.post(`/admin/batches/${stock}/delete`, { sure: "1" })).status, 400);
+  assert.equal((await owner.post(`/admin/batches/${lot}/delete`, { sure: "1" })).status, 400);
+  const spare = await batch({ channel: "stock", quantity: "2" });
+  assert.equal((await owner.post(`/admin/batches/${spare.id}/delete`, { sure: "1" })).status, 302);
+  const next = await batch({ channel: "stock", quantity: "1" });
+  assert.equal(one(`SELECT serial FROM tags WHERE id = '${next.stickers[0]}'`).serial, first + 22);
+  assert.match((await owner.get(`/admin/stickers?q=${no(3)}`)).text, new RegExp(stickers[3]));
+
+  // Old stickers without a number work as before.
+  assert.match(await app.scan("22222222"), /isn't set up yet|isn&#39;t set up yet/);
+  assert.equal((await buyer.post("/activate/22222222", details())).status, 302);
+  assert.match(await app.scan("22222222"), /Call owner/);
+
+  // A manager without money access can't make deals, and strangers see nothing.
+  await owner.post("/admin/team", { email: "helper@example.com", role: "manager", can_create: "1" });
+  const helper = await app.person("helper@example.com");
+  assert.equal((await helper.get(`/admin/partners/${sharma}`)).status, 200);
+  assert.doesNotMatch((await helper.get(`/admin/partners/${sharma}`)).text, /₹498/);
+  assert.equal((await helper.get("/admin/partners/give")).status, 403);
+  assert.equal((await helper.post(`/admin/batches/${lot}/numbers`, { from: no(5), to: no(5), action: "back" })).status, 403);
+  assert.equal((await buyer.get(`/admin/partners/${sharma}`)).status, 404);
+});

@@ -23,6 +23,10 @@ test("pages stay within their database budget with 5,000 customers", async (t) =
     ${count(3 * N)} INSERT INTO tags (id, batch_id, order_id, owner_id, status, vehicle_no, phone, activated_at, created_at, updated_at)
       SELECT PRINTF('t%07d', i), CASE WHEN i > ${N} THEN 'b' || (i % 200 + 1) END, CASE WHEN i <= ${N} THEN 'order_' || i END, CASE WHEN i <= 8000 THEN 'u' || (i % ${N} + 1) END,
         CASE WHEN i <= 8000 THEN 'active' ELSE 'unactivated' END, 'V' || i, '+9198' || i, CASE WHEN i <= 8000 THEN 1 END, 1, 1 FROM k;
+    INSERT INTO partners (id, name, kind, created_by, created_at) SELECT 'p' || id, name, 'shop', '', 1 FROM batches;
+    UPDATE batches SET partner_id = 'p' || id WHERE id != 'b5';
+    UPDATE batches SET channel = 'stock' WHERE id = 'b5';
+    UPDATE tags SET serial = rowid, print_batch = batch_id WHERE batch_id IS NOT NULL;
     ${count(50_000)} INSERT INTO scans (tag_id, action, created_at) SELECT PRINTF('t%07d', i % 8000 + 1), 'view', i FROM k;`);
 
   const out = mkdtempSync(join(db.dir, "build-"));
@@ -53,6 +57,9 @@ test("pages stay within their database budget with 5,000 customers", async (t) =
     ["admin reminder check", 6_000, () => a.reminderHealth()],
     ["admin orders", 1_000, () => Promise.all([a.listOrders(31, 0), a.listRefunds(), a.refundTotal()])],
     ["admin batch", 500, () => a.getBatch("b5")],
+    ["admin partners", 150_000, () => Promise.all([a.listPartners(), a.listBatches(), a.readyNumbers(), a.partnerNumbers(), a.activatedStock()])],
+    ["admin one partner", 1_000, () => Promise.all([a.getPartner("pb7"), a.partnerBatches("pb7"), a.partnerNumbers("pb7")])],
+    ["admin give stickers", 2_000, () => a.readyNumbers()],
     ["admin customers", 500_000, () => Promise.all([a.listCustomers("", "all", "", 31, 0), a.customerCounts(0), a.customerCountries()])],
     ["admin customer search", 300_000, () => a.listCustomers("name 77", "all", "", 31, 0)],
     ["admin customer page", 200_000, async () => a.customerDetails(await a.getCustomer("u5"))],

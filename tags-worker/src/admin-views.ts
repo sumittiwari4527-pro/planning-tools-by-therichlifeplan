@@ -1,6 +1,6 @@
 import { html, raw } from "hono/html";
 import { flashBox, shell } from "./account-views";
-import { saleRule, type AdminOrder, type AdminTag, type BatchStats, type Customer, type CustomerFilter, type Refund, type CustomerTag, type KeepPayment, type Payment, type Staff } from "./admin-db";
+import { saleRule, type AdminOrder, type AdminTag, type BatchStats, type Customer, type CustomerFilter, type Refund, type CustomerTag, type KeepPayment, type NumberRange, type Partner, type Payment, type Staff } from "./admin-db";
 import type { User } from "./db";
 import { whatsappDigits } from "./util";
 import type { Consent } from "./consent";
@@ -11,13 +11,21 @@ export type Access = { role: "owner" | "admin" | "manager"; create: boolean; mon
 export type Page = { user: User; access: Access; siteOrigin: string; flash?: { kind: "ok" | "err"; text: string } };
 
 export const CHANNEL_LABEL: Record<string, string> = {
+  stock: "Stock to hand out later",
   amazon: "Amazon",
   shop: "Shop",
   society: "Society or company",
   free: "Free giveaway",
   website: "Stock for website orders",
   other: "Other sale",
+  shop_paid: "Partner paid now",
 };
+const DEAL_LABEL: Record<string, string> = { shop_paid: "Paid now", shop: "Pay later", free: "Free for customers" };
+const channelLabel = (b: { channel: string; partner_id: string | null }) => (b.partner_id ? DEAL_LABEL[b.channel] : CHANNEL_LABEL[b.channel]) ?? b.channel;
+/** 31 → "0031", the way it's printed on the sticker. */
+export const showNumber = (n: number) => String(n).padStart(4, "0");
+export const showRange = (r: { first: number; last: number }) => (r.first === r.last ? showNumber(r.first) : `${showNumber(r.first)} to ${showNumber(r.last)}`);
+const showRanges = (list: { first: number; last: number }[], max = 4) => `${list.slice(0, max).map(showRange).join(", ")}${list.length > max ? ` and ${list.length - max} more` : ""}`;
 const RULE_TEXT = {
   report: "Counts as sold when you enter Amazon's sold and returned numbers.",
   activation: "Counts as sold when a customer activates the sticker.",
@@ -52,6 +60,7 @@ const page = (p: Page, title: string, active: string, body: unknown) => {
   const tabs: [string, string, string, boolean][] = [
     ["home", "/admin", "Overview", true],
     ["batches", "/admin/batches", "Batches", true],
+    ["partners", "/admin/partners", "Partners", p.access.create],
     ["customers", "/admin/customers", "Customers", p.access.team],
     ["orders", "/admin/orders", "Website orders", p.access.money],
     ["stickers", "/admin/stickers", "Find a sticker", true],
@@ -83,7 +92,7 @@ const progress = (n: number, of: number) =>
 const batchRow = (b: BatchStats, money: boolean) => {
   const tracks = saleRule(b.channel) !== "none";
   return html`<a class="row" href="/admin/batches/${b.id}">
-    <div class="split"><div><b>${b.name}</b><p class="muted">${CHANNEL_LABEL[b.channel] ?? b.channel}${b.contact_name ? ` · ${b.contact_name}` : ""} · ${date(b.created_at)}</p></div>
+    <div class="split"><div><b>${b.name}</b><p class="muted">${channelLabel(b)}${b.contact_name && !b.partner_id ? ` · ${b.contact_name}` : ""} · ${date(b.created_at)}</p></div>
       ${money && tracks ? (b.my_price ? (b.due > 0 ? html`<span class="pill wait">${rupees(b.due)} due</span>` : b.earned ? html`<span class="pill on">Paid</span>` : "") : html`<span class="pill off">Price not set</span>`) : ""}</div>
     ${progress(b.activated, b.quantity)}
     <div class="nums"><span><b>${b.quantity}</b> stickers</span><span><b>${b.activated}</b> activated</span>${b.blocked ? html`<span><b>${b.blocked}</b> turned off</span>` : ""}${b.free_months ? html`<span>free ${monthsText(b.free_months)}</span>` : ""}${b.kept ? html`<span><b>${b.kept}</b> paid to keep${money ? html` (${rupees(b.kept_amount)})` : ""}</span>` : ""}${money && tracks ? html`<span><b>${rupees(b.earned)}</b> sales</span>` : ""}</div>
@@ -153,14 +162,17 @@ const whoFields = (v: BatchForm) => html`
   <label class="field">Their phone (optional)<input type="tel" name="contact_phone" maxlength="20" value="${v.contact_phone ?? ""}" placeholder="+919876543210" /></label>
   <label class="field">Note (optional)<textarea class="note" name="note" rows="2" maxlength="300">${v.note ?? ""}</textarea></label>`;
 
+const commissionField = (v: BatchForm) => html`<label class="field">Commission per sticker (₹, optional)<input type="number" name="commission" min="0" max="100000" step="0.01" inputmode="decimal" value="${v.commission ?? ""}" placeholder="40" /><small>Earned only when a customer pays to keep the sticker.</small></label>`;
+const rangeFields = (v: BatchForm) => html`<div class="fields" style="grid-template-columns:1fr 1fr"><label class="field">From number<input type="text" name="from" inputmode="numeric" maxlength="9" required value="${v.from ?? ""}" placeholder="0031" /></label><label class="field">To number<input type="text" name="to" inputmode="numeric" maxlength="9" value="${v.to ?? ""}" placeholder="0060" /></label></div>`;
+
 export const newBatchPage = (p: Page, v: BatchForm = {}) =>
   page(p, "Create stickers", "batches", html`<div class="stack narrow">
     <h1>Create stickers</h1>
     <p class="muted">No payment is taken. You get a print file with a different QR on every sticker. Whoever scans one first and signs in can activate it.</p>
     <form class="stack" method="post" action="/admin/batches">
       <fieldset class="card"><legend>Where they're going</legend>
-        <label class="field">Channel<select name="channel" required><option value="">Choose one</option>${Object.entries(CHANNEL_LABEL).filter(([id]) => id !== "free" || p.access.money).map(([id, label]) => html`<option value="${id}" ${v.channel === id ? "selected" : ""}>${label}</option>`)}</select></label>
-        <ul class="muted" style="margin:0;padding-left:18px"><li><b>Amazon:</b> sold when you enter Amazon's numbers</li><li><b>Shop:</b> sold when a customer activates it</li><li><b>Society, Other:</b> the whole batch is sold now</li>${p.access.money ? html`<li><b>Free:</b> free for as long as you choose, then the customer pays you online</li>` : ""}<li><b>Stock:</b> no money tracked</li></ul>
+        <label class="field">Channel<select name="channel" required><option value="">Choose one</option>${Object.entries(CHANNEL_LABEL).filter(([id]) => id !== "shop_paid" && (id !== "free" || p.access.money)).map(([id, label]) => html`<option value="${id}" ${v.channel === id ? "selected" : ""}>${label}</option>`)}</select></label>
+        <ul class="muted" style="margin:0;padding-left:18px"><li><b>Stock to hand out later:</b> print now, then give them to shops and salespeople from Partners</li><li><b>Amazon:</b> sold when you enter Amazon's numbers</li><li><b>Shop:</b> sold when a customer activates it</li><li><b>Society, Other:</b> the whole batch is sold now</li>${p.access.money ? html`<li><b>Free:</b> free for as long as you choose, then the customer pays you online</li>` : ""}<li><b>Website orders:</b> no money tracked</li></ul>
         ${whoFields(v)}
       </fieldset>
       <fieldset class="card"><legend>Stickers</legend>
@@ -174,7 +186,7 @@ export const newBatchPage = (p: Page, v: BatchForm = {}) =>
             var channel = document.querySelector("[name=channel]");
             function show() {
               var v = channel.value, free = v === "free";
-              document.getElementById("price").hidden = free || v === "website";
+              document.getElementById("price").hidden = free || v === "website" || v === "stock";
               document.getElementById("free").hidden = !free;
               document.querySelector("[name=free_months]").required = free;
             }
@@ -184,46 +196,146 @@ export const newBatchPage = (p: Page, v: BatchForm = {}) =>
       <button class="btn btn-main btn-big" type="submit">Create stickers</button>
     </form></div>`);
 
-export const batchPage = (p: Page, b: BatchStats, payments: Payment[], printUrl: string, kept: KeepPayment[] = []) => {
+export const batchPage = (p: Page, b: BatchStats, payments: Payment[], printUrl: string, kept: KeepPayment[], o: { printed: { batch_id: string | null }[]; numbers: { first: number; last: number }[] }) => {
   const rule = saleRule(b.channel);
   const money = p.access.money && rule !== "none";
   const unused = b.quantity - b.activated - b.blocked;
+  const partner = !!b.partner_id;
+  const given = o.printed.filter((t) => t.batch_id !== b.id).length;
+  const mayGive = p.access.create && p.access.money;
   return page(p, b.name, "batches", html`
-    <nav class="crumbs" aria-label="Breadcrumb"><a href="/admin/batches">← Batches</a></nav>
-    <div class="split" style="align-items:center"><div><h1>${b.name}</h1><p class="muted" style="margin-top:6px">${CHANNEL_LABEL[b.channel] ?? b.channel} · made ${date(b.created_at)}${b.created_by ? ` by ${b.created_by}` : ""}</p></div>
-      <div class="actions"><a class="btn btn-main" href="${printUrl}" target="_blank" rel="noopener">Print files</a><a class="btn btn-line" href="/admin/batches/${b.id}/stickers.csv">List (CSV)</a></div></div>
+    <nav class="crumbs" aria-label="Breadcrumb">${partner && p.access.create ? html`<a href="/admin/partners/${b.partner_id}">← ${b.contact_name}</a>` : html`<a href="/admin/batches">← Batches</a>`}</nav>
+    <div class="split" style="align-items:center"><div><h1>${b.name}</h1><p class="muted" style="margin-top:6px">${channelLabel(b)} · ${partner ? "given" : "made"} ${date(b.created_at)}${b.created_by ? ` by ${b.created_by}` : ""}${o.numbers.length ? html`<br />Numbers ${showRanges(o.numbers)}` : ""}</p></div>
+      <div class="actions">${partner ? "" : html`<a class="btn btn-main" href="${printUrl}" target="_blank" rel="noopener">Print files</a>`}${partner && mayGive && unused > 0 ? html`<a class="btn btn-line" href="#numbers">Take back</a>` : ""}<a class="btn btn-line" href="/admin/batches/${b.id}/stickers.csv">List (CSV)</a></div></div>
     <section class="stats four"><div class="stat"><b>${b.quantity}</b><span>Stickers</span></div><div class="stat"><b>${b.activated}</b><span>Activated (${pct(b.activated, b.quantity)}%)</span></div><div class="stat"><b>${Math.max(0, unused)}</b><span>Not activated</span></div><div class="stat"><b>${b.blocked}</b><span>Turned off</span></div></section>
+    ${given || b.channel === "stock" ? html`<section class="card split" style="align-items:center"><p>${given ? html`<b>${given}</b> of the ${o.printed.length} printed are with partners. <b>${b.quantity}</b> are still here.` : html`Nobody has these yet. Keep them in number order, so handing them out is quick.`}</p>${mayGive && b.channel === "stock" && unused > 0 ? html`<a class="btn btn-main" href="/admin/partners/give">Give stickers</a>` : ""}</section>` : ""}
     <div class="two"><div class="stack">
       ${b.free_months || b.on_free || b.ended || b.kept ? html`<section class="card stack"><h2>Free period</h2>
         <p>${b.free_months ? html`New activations: free for <b>${monthsText(b.free_months)}</b>${p.access.money ? html`, then <b>${cash(b.keep_price, b.keep_currency)}</b> once` : ""}.` : "New activations have no end date."}</p>
-        <div class="list"><div><span class="muted">In their free period</span><b>${b.on_free}</b></div><div><span class="muted">Ended or refunded, not paid</span><b>${b.ended}</b></div><div><span class="muted">Paid to keep it</span><b>${b.kept}</b></div>${p.access.money ? html`<div><span class="muted">Received from them</span><b>${rupees(b.kept_amount)}</b></div>` : ""}</div>
+        <div class="list"><div><span class="muted">In their free period</span><b>${b.on_free}</b></div><div><span class="muted">Ended or refunded, not paid</span><b>${b.ended}</b></div><div><span class="muted">Paid to keep it</span><b>${b.kept}</b></div>${p.access.money ? html`<div><span class="muted">Received from them</span><b>${rupees(b.kept_amount)}</b></div>${b.commission ? html`<div><span class="muted">Commission earned</span><b>${b.kept} × ${rupees(b.commission)} = ${rupees(b.commission_earned)}</b></div>` : ""}` : ""}</div>
         ${kept.length ? html`<details class="more"><summary>Payments</summary><div class="rows" style="margin-top:8px">${kept.map((k) => html`<div class="split" style="border-top:1px solid var(--line);padding-top:8px"><div><a href="/admin/stickers?q=${k.tag_id}"><code>${k.tag_id}</code></a><p class="muted" style="overflow-wrap:anywhere">${dateTime(k.paid_at)} · ${k.payment_id}</p></div><b>${cash(k.amount, k.currency)}</b></div>`)}</div></details>` : ""}</section>` : ""}
       ${money ? html`<section class="card stack"><h2>Money</h2>
         <div class="list"><div><span class="muted">Sold</span><b>${b.counted} × ${rupees(b.my_price)}</b></div><div><span class="muted">Sales</span><b>${rupees(b.earned)}</b></div><div><span class="muted">Received</span><b>${rupees(b.received)}</b></div><div><span class="muted">${b.due < 0 ? "Paid extra" : "Still to collect"}</span><b class="${b.due > 0 ? "owed" : ""}">${rupees(Math.abs(b.due))}</b></div></div>
-        <p class="muted">${RULE_TEXT[rule]}</p>
+        <p class="muted">${partner && rule === "upfront" ? "They pay for all of them when they take them." : RULE_TEXT[rule]}</p>
         ${rule === "report" ? html`<form class="stack" method="post" action="/admin/batches/${b.id}/sold"><div class="fields pair"><label class="field">Total sold so far<input type="number" name="sold" min="0" max="${b.quantity}" required inputmode="numeric" value="${b.sold}" /></label><label class="field">Total returned<input type="number" name="returned" min="0" max="${b.quantity}" required inputmode="numeric" value="${b.returned}" /></label></div><div class="actions"><button class="btn btn-line" type="submit">Save Amazon numbers</button></div></form>` : ""}
       </section>
       <section class="card stack"><h2>Payments received</h2>
         <form class="stack" method="post" action="/admin/batches/${b.id}/payments"><div class="fields pair"><label class="field">Amount (₹)<input type="number" name="amount" min="0.01" max="1000000" step="0.01" required inputmode="decimal" /></label><label class="field">Note (optional)<input type="text" name="note" maxlength="120" placeholder="UPI, cash…" /></label></div><div class="actions"><button class="btn btn-main" type="submit">Add payment</button></div></form>
         ${payments.length ? html`<div class="rows">${payments.map((x) => html`<div class="split" style="border-top:1px solid var(--line);padding-top:10px;align-items:center"><div>${x.cancelled_at ? html`<s>${rupees(x.amount)}</s> <span class="pill off">Cancelled</span>` : html`<b>${rupees(x.amount)}</b>`}<p class="muted">${date(x.created_at)}${x.note ? ` · ${x.note}` : ""} · ${x.created_by}</p></div>${x.cancelled_at ? "" : html`<form method="post" action="/admin/batches/${b.id}/payments/${x.id}/cancel"><button class="btn btn-text" type="submit">Cancel</button></form>`}</div>`)}</div>` : html`<p class="muted">None yet.</p>`}
       </section>` : ""}
-      ${p.access.create ? html`<form class="card stack" method="post" action="/admin/batches/${b.id}"><h2>Details</h2>${whoFields({ name: b.name, contact_name: b.contact_name, contact_phone: b.contact_phone, note: b.note })}
-        ${p.access.money && rule !== "none" ? html`<div class="fields pair">${priceFields({ customer_price: plain(b.customer_price), my_price: plain(b.my_price) })}</div><p class="muted">Changing "You get" also changes the sales already counted for this batch.</p>` : ""}
-        ${p.access.money && b.channel === "free" ? html`<div class="fields pair">${freeFields({ free_months: String(b.free_months), keep_price: plain(b.keep_price), keep_currency: b.keep_currency })}</div><p class="muted">Changes apply to stickers activated from now on. Customers who already activated keep what they were shown.</p>` : ""}
+      ${p.access.create ? html`<form class="card stack" method="post" action="/admin/batches/${b.id}"><h2>${partner ? "Details and deal" : "Details"}</h2>${partner ? html`<input type="hidden" name="contact_name" value="${b.contact_name}" /><input type="hidden" name="contact_phone" value="${b.contact_phone}" /><label class="field">Name<input type="text" name="name" maxlength="80" required value="${b.name}" /></label><label class="field">Note (optional)<textarea class="note" name="note" rows="2" maxlength="300">${b.note}</textarea></label>` : whoFields({ name: b.name, contact_name: b.contact_name, contact_phone: b.contact_phone, note: b.note })}
+        ${p.access.money && rule !== "none" ? (b.locked ? html`<p>The customer pays <b>${rupees(b.customer_price)}</b> and you get <b>${rupees(b.my_price)}</b>.</p><p class="muted">These prices are fixed now, because ${rule === "upfront" ? "a payment is recorded" : "stickers have been sold"}. Use a new price for the next lot.</p>` : html`<div class="fields pair">${priceFields({ customer_price: plain(b.customer_price), my_price: plain(b.my_price) })}</div><p class="muted">You can change these until the first ${rule === "upfront" ? "payment" : "sale"}. After that they're fixed.</p>`) : ""}
+        ${p.access.money && b.channel === "free" ? html`<div class="fields pair">${freeFields({ free_months: String(b.free_months), keep_price: plain(b.keep_price), keep_currency: b.keep_currency })}${partner ? (b.locked ? html`<p class="muted">Commission is fixed at ${rupees(b.commission)} for each customer who pays.</p>` : commissionField({ commission: plain(b.commission) })) : ""}</div><p class="muted">Changes apply to stickers activated from now on. Customers who already activated keep what they were shown.</p>` : ""}
         <div class="actions"><button class="btn btn-main" type="submit">Save</button></div></form>`
         : html`<section class="card stack"><h2>Details</h2><p>${b.contact_name || "No contact added"}</p>${b.note ? html`<p class="muted">${b.note}</p>` : ""}</section>`}
     </div>
-    <aside class="stack">${p.access.stickers ? html`<section class="card stack"><h2>Lost or returned stock?</h2><p class="muted">Turn off every sticker in this batch that nobody has activated. Active customers aren't affected.</p>
+    <aside class="stack">${o.numbers.length && b.quantity > 0 && ((partner && mayGive) || p.access.stickers) ? html`<section class="card stack" id="numbers" style="scroll-margin-top:84px"><h2>${partner ? "Returned or lost" : "Lost some?"}</h2><p class="muted">${partner && mayGive ? html`<b>Take back</b> puts unused stickers in your stock again. ` : ""}${p.access.stickers ? html`<b>Turn off</b> stops lost ones from being activated. ` : ""}Activated stickers never change.</p>
+      <form class="stack" method="post" action="/admin/batches/${b.id}/numbers">${rangeFields({})}<div class="actions">${partner && mayGive ? html`<button class="btn btn-main" type="submit" name="action" value="back">Take back</button>` : ""}${p.access.stickers ? html`<button class="btn btn-danger" type="submit" name="action" value="lost">Turn off</button>` : ""}</div></form></section>` : ""}
+      ${p.access.stickers ? html`<section class="card stack"><h2>Lost or returned stock?</h2><p class="muted">Turn off every sticker in this batch that nobody has activated. Active customers aren't affected.</p>
       ${unused > 0 ? html`<form class="stack" method="post" action="/admin/batches/${b.id}/unused"><input type="hidden" name="block" value="1" /><label class="check"><input type="checkbox" name="sure" value="1" required /><span>Yes, turn off ${unused} unused stickers</span></label><button class="btn btn-danger" type="submit">Turn off unused</button></form>` : ""}
       ${b.blocked ? html`<form method="post" action="/admin/batches/${b.id}/unused"><button class="btn btn-line" type="submit">Turn unused stickers back on</button></form>` : ""}
       ${unused <= 0 && !b.blocked ? html`<p class="muted">Every sticker in this batch is activated.</p>` : ""}</section>` : ""}
-      ${p.access.team ? html`<section class="card stack"><h2>Delete batch</h2>${
-        b.activated || b.sold || b.received
+      ${p.access.team && !partner ? html`<section class="card stack"><h2>Delete batch</h2>${
+        given
+          ? html`<p class="muted">This batch can't be deleted because partners have stickers from it.</p>`
+          : b.activated || b.sold || b.received
           ? html`<p class="muted">This batch can't be deleted because ${b.activated ? "customers have activated stickers from it" : b.sold ? "it has Amazon sales" : "it has a payment. Cancel the payment first if it was a mistake"}.${b.activated || b.sold ? " You can turn off its unused stickers instead." : ""}</p>`
           : html`<p class="muted">For tests and mistakes. If any were printed, their QR codes will never work again.</p>
             <form class="stack" method="post" action="/admin/batches/${b.id}/delete"><label class="check"><input type="checkbox" name="sure" value="1" required /><span>Yes, delete this batch and its ${b.quantity} stickers for good</span></label><button class="btn btn-danger" type="submit">Delete batch</button></form>`
       }</section>` : ""}
       <section class="card stack"><h2>Batch ID</h2><p><code>${b.id}</code></p></section></aside></div>`);
+};
+
+// ---------------------------------------------------------------- partners
+
+const KIND_LABEL: Record<string, string> = { shop: "Shop", salesperson: "Salesperson", other: "Other" };
+const total = (list: BatchStats[], f: (b: BatchStats) => number) => list.reduce((n, b) => n + f(b), 0);
+/** One partner's stickers across everything they were given. */
+const partnerSums = (list: BatchStats[]) => {
+  const free = list.filter((b) => b.channel === "free");
+  const sale = list.filter((b) => b.channel !== "free");
+  return {
+    quantity: total(list, (b) => b.quantity), activated: total(list, (b) => b.activated), left: total(list, (b) => b.quantity - b.activated - b.blocked),
+    kept: total(free, (b) => b.kept), hasFree: free.some((b) => b.quantity > 0), due: total(sale, (b) => b.due), commission: total(free, (b) => b.commission_earned),
+  };
+};
+const duePill = (due: number) => (due > 0 ? html`<span class="pill wait">Owes you ${rupees(due)}</span>` : due < 0 ? html`<span class="pill wait">You owe ${rupees(-due)}</span>` : "");
+const partnerNums = (s: ReturnType<typeof partnerSums>) => html`<div class="nums"><span><b>${s.quantity}</b> given</span><span><b>${s.activated}</b> activated</span><span><b>${s.left}</b> left</span>${s.hasFree || s.kept ? html`<span><b>${s.kept}</b> paid to keep</span>` : ""}</div>`;
+const giveButton = (p: Page, to = "") => (p.access.money ? html`<a class="btn btn-main" href="/admin/partners/give${to ? `?to=${to}` : ""}">Give stickers</a>` : "");
+
+const partnerFields = (v: BatchForm) => html`
+  <label class="field">Name<input type="text" name="name" maxlength="80" required value="${v.name ?? ""}" placeholder="Sharma Auto" /></label>
+  <label class="field">They are a<select name="kind">${Object.entries(KIND_LABEL).map(([id, label]) => html`<option value="${id}" ${v.kind === id ? "selected" : ""}>${label}</option>`)}</select></label>
+  <label class="field">Phone (optional)<input type="tel" name="phone" maxlength="20" value="${v.phone ?? ""}" placeholder="+919876543210" /></label>
+  <label class="field">Their Gmail (optional)<input type="email" name="email" maxlength="120" value="${v.email ?? ""}" placeholder="name@gmail.com" /><small>For their own login page, which comes later.</small></label>
+  <label class="field">Note (optional)<textarea class="note" name="note" rows="2" maxlength="300">${v.note ?? ""}</textarea></label>`;
+
+export const partnersPage = (p: Page, partners: Partner[], batches: BatchStats[], ready: NumberRange[], numbers: NumberRange[], loose: { id: string; serial: number }[]) => {
+  const stock = total(batches.filter((b) => b.channel === "stock"), (b) => b.quantity - b.activated - b.blocked);
+  const owner = new Map(batches.map((b) => [b.id, b.partner_id]));
+  const rows = partners.map((x) => ({ x, s: partnerSums(batches.filter((b) => b.partner_id === x.id)), numbers: numbers.filter((r) => owner.get(r.key) === x.id) }));
+  return page(p, "Partners", "partners", html`
+    <div class="split" style="align-items:center"><div><h1>Partners</h1><p class="muted" style="margin-top:6px">Shops and salespeople who sell or give out your stickers.</p></div><div class="actions">${partners.length && stock ? giveButton(p) : ""}<a class="btn ${partners.length ? "btn-line" : "btn-main"}" href="/admin/partners/new">Add partner</a></div></div>
+    <section class="stats" style="grid-template-columns:repeat(2,minmax(0,1fr))"><div class="stat"><b>${stock}</b><span>In your stock, ready to give</span></div><div class="stat"><b>${rows.reduce((n, r) => n + r.s.quantity, 0)}</b><span>With partners</span></div></section>
+    ${stock ? html`<p class="muted">Ready to give: ${readyText(ready)}</p>` : html`<div class="card stack"><p>You have no stock yet. Create stickers, choose <b>Stock to hand out later</b>, and print them.</p><div class="actions"><a class="btn btn-line" href="/admin/batches/new">Create stickers</a></div></div>`}
+    ${loose.length ? html`<div class="flash" style="background:#fff5df;color:#8a5a00"><b>Activated, but not handed out:</b> ${loose.map((t, i) => html`${i ? ", " : ""}<a href="/admin/stickers?q=${t.id}">${showNumber(t.serial)}</a>`)}. They work for the customer. If a partner sold them, give those numbers to that partner now and they'll count.</div>` : ""}
+    ${rows.length ? html`<div class="rows">${rows.map(({ x, s, numbers }) => html`<a class="row" href="/admin/partners/${x.id}">
+      <div class="split" style="flex-wrap:nowrap"><div><b>${x.name}</b><p class="muted">${KIND_LABEL[x.kind]}${numbers.length ? ` · ${showRanges(numbers, 3)}` : ""}</p></div>${x.active ? (p.access.money ? duePill(s.due) : "") : html`<span class="pill off">Stopped</span>`}</div>
+      ${progress(s.activated, s.quantity)}${partnerNums(s)}</a>`)}</div>` : html`<div class="card empty"><h3>No partners yet</h3><p class="muted">Add a shop or salesperson, then give them stickers from your stock.</p></div>`}`);
+};
+const readyText = (ready: NumberRange[]) => [...new Set(ready.map((r) => r.key))].map((theme) => `${THEMES.find((t) => t[0] === theme)?.[1] ?? theme} ${showRanges(ready.filter((r) => r.key === theme))}`).join(" · ");
+
+export const newPartnerPage = (p: Page, v: BatchForm = {}) =>
+  page(p, "Add partner", "partners", html`<div class="stack narrow"><nav class="crumbs" aria-label="Breadcrumb"><a href="/admin/partners">← Partners</a></nav><h1>Add partner</h1>
+    <form class="card stack" method="post" action="/admin/partners">${partnerFields(v)}<button class="btn btn-main btn-big" type="submit">Add partner</button></form></div>`);
+
+export const givePage = (p: Page, partners: Partner[], ready: NumberRange[], v: BatchForm) =>
+  page(p, "Give stickers", "partners", html`<div class="stack narrow"><nav class="crumbs" aria-label="Breadcrumb"><a href="/admin/partners">← Partners</a></nav><h1>Give stickers</h1>
+    ${!partners.length || !ready.length
+      ? html`<div class="card stack"><p>${partners.length ? "You have no stock to give. Create stickers and choose Stock to hand out later." : "Add the shop or salesperson first."}</p><div class="actions"><a class="btn btn-main" href="${partners.length ? "/admin/batches/new" : "/admin/partners/new"}">${partners.length ? "Create stickers" : "Add partner"}</a></div></div>`
+      : html`<form class="stack" method="post" action="/admin/partners/give" id="give">
+      <fieldset class="card"><legend>Stickers</legend>
+        <label class="field">Who is taking them?<select name="partner" required><option value="">Choose one</option>${partners.map((x) => html`<option value="${x.id}" ${x.id === v.partner ? "selected" : ""}>${x.name}</option>`)}</select></label>
+        ${rangeFields(v)}<p class="muted">Ready to give: ${readyText(ready)}</p></fieldset>
+      <fieldset class="card"><legend>Deal</legend>
+        ${[["now", "Paid now", "They pay you for all of them today."], ["later", "Pay later", "They owe you when a customer activates one."], ["free", "Free for customers", "Customers pay online later if they want to keep it."]].map(([id, label, text]) => html`<label class="check"><input type="radio" name="deal" value="${id}" required ${v.deal === id ? "checked" : ""} /><span><b>${label}</b><br /><span class="muted">${text}</span></span></label>`)}
+        <div class="stack" id="sale"><div class="fields" style="grid-template-columns:1fr 1fr"><label class="field">Customer pays (₹)<input type="number" name="customer_price" min="0.01" max="100000" step="0.01" inputmode="decimal" value="${v.customer_price ?? ""}" /></label><label class="field">Partner keeps (₹)<input type="number" name="keeps" min="0" max="100000" step="0.01" inputmode="decimal" value="${v.keeps ?? ""}" /></label></div><p class="muted" id="sum" aria-live="polite">Both are for one sticker. You get the rest.</p></div>
+        <div class="stack" id="free"><div class="fields pair">${freeFields(v)}${commissionField(v)}</div></div>
+        <label class="field">Note (optional)<input type="text" name="note" maxlength="300" value="${v.note ?? ""}" /></label></fieldset>
+      <button class="btn btn-main btn-big" type="submit">Give stickers</button>
+      </form>
+      <script>
+        (function () {
+          var f = document.getElementById("give"), q = function (n) { return f.elements[n]; };
+          var money = function (n) { return "₹" + n.toLocaleString("en-IN", { maximumFractionDigits: 2 }); };
+          function show() {
+            var deal = q("deal").value, sale = deal === "now" || deal === "later";
+            document.getElementById("sale").hidden = !sale;
+            document.getElementById("free").hidden = deal !== "free";
+            q("customer_price").required = sale; q("free_months").required = deal === "free";
+            var a = parseInt(q("from").value, 10), b = q("to").value ? parseInt(q("to").value, 10) : a, n = b >= a ? b - a + 1 : 0;
+            f.querySelector("button[type=submit]").textContent = n ? "Give " + n + " sticker" + (n === 1 ? "" : "s") : "Give stickers";
+            var mine = Number(q("customer_price").value) - Number(q("keeps").value);
+            document.getElementById("sum").textContent = q("customer_price").value && mine > 0 ? "You get " + money(mine) + " for each one" + (n && deal === "now" ? ". Collect " + money(mine * n) + " now." : " sold.") : "Both are for one sticker. You get the rest.";
+          }
+          f.addEventListener("input", show); f.addEventListener("change", show); show();
+        })();
+      </script>`}</div>`);
+
+export const partnerPage = (p: Page, x: Partner, batches: BatchStats[], numbers: NumberRange[]) => {
+  const s = partnerSums(batches);
+  const deal = (b: BatchStats) => b.channel === "free"
+    ? `${b.free_months ? `Free for ${monthsText(b.free_months)}` : "Always free"}${b.commission ? `, commission ${rupees(b.commission)}` : ""}`
+    : `Customer pays ${rupees(b.customer_price)}, you get ${rupees(b.my_price)}`;
+  return page(p, x.name, "partners", html`<nav class="crumbs" aria-label="Breadcrumb"><a href="/admin/partners">← Partners</a></nav>
+    <div class="split" style="align-items:center"><div><h1>${x.name}</h1><p class="muted" style="margin-top:6px">${[KIND_LABEL[x.kind], x.phone, x.email].filter(Boolean).join(" · ")}</p></div>${x.active ? giveButton(p, x.id) : html`<span class="pill off">Stopped</span>`}</div>
+    <section class="stats four"><div class="stat"><b>${s.quantity}</b><span>Given</span></div><div class="stat"><b>${s.activated}</b><span>Activated</span></div><div class="stat"><b>${s.left}</b><span>Left with them</span></div>${p.access.money ? html`<div class="stat"><b class="${s.due ? "owed" : ""}">${rupees(Math.abs(s.due))}</b><span>${s.due < 0 ? "You owe them" : "They owe you"}</span></div>` : ""}</section>
+    ${p.access.money && s.commission ? html`<p class="muted">They've earned <b>${rupees(s.commission)}</b> commission from ${s.kept} customer${s.kept === 1 ? "" : "s"} who paid to keep a free sticker. Recording what you paid them comes in the next step.</p>` : ""}
+    <div class="two"><section class="stack"><h2>Stickers given</h2>${batches.length ? html`<div class="rows">${batches.map((b) => html`<a class="row" href="/admin/batches/${b.id}">
+      <div class="split" style="flex-wrap:nowrap"><div><b>${b.quantity ? showRanges(numbers.filter((r) => r.key === b.id)) : "All taken back"}</b><p class="muted">${channelLabel(b)} · ${date(b.created_at)}${p.access.money ? html`<br />${deal(b)}` : ""}</p></div>${p.access.money && b.channel !== "free" ? duePill(b.due) || (b.earned ? html`<span class="pill on">Paid</span>` : "") : ""}</div>
+      ${b.quantity ? html`${progress(b.activated, b.quantity)}${partnerNums(partnerSums([b]))}` : ""}</a>`)}</div><p class="muted">Open one to add a payment, take stickers back or turn off lost ones.</p>` : html`<div class="card empty"><h3>Nothing given yet</h3></div>`}</section>
+    <aside class="stack"><form class="card stack" method="post" action="/admin/partners/${x.id}"><h2>Details</h2>${partnerFields({ name: x.name, kind: x.kind, phone: x.phone, email: x.email, note: x.note })}<div class="actions"><button class="btn btn-line" type="submit">Save</button></div></form>
+      <form class="card stack" method="post" action="/admin/partners/${x.id}/active"><input type="hidden" name="active" value="${x.active ? "0" : "1"}" /><p class="muted">${x.active ? "Not working with them any more? Stop them here. Their records stay, and stickers already sold keep working." : "You've stopped giving them stickers."}</p><div class="actions"><button class="btn ${x.active ? "btn-danger" : "btn-line"}" type="submit">${x.active ? "Stop" : "Start again"}</button></div></form></aside></div>`);
 };
 
 // ---------------------------------------------------------------- orders
@@ -332,10 +444,10 @@ const mask = (phone: string) => (phone ? `••••••${phone.slice(-4)}` 
 
 export const stickersPage = (p: Page, q: string, found: AdminTag[], tagOrigin: string) =>
   page(p, "Find a sticker", "stickers", html`<div class="stack narrow"><h1>Find a sticker</h1>
-    <form class="search" method="get" action="/admin/stickers"><input type="search" name="q" value="${q}" maxlength="80" aria-label="Sticker ID or vehicle number" placeholder="Sticker ID or vehicle number" /><button class="btn btn-main" type="submit">Find</button></form>
-    ${q && !found.length ? html`<div class="card empty"><h3>No sticker found</h3><p class="muted">Check the ID (the 8 characters at the end of the QR link) or type the full vehicle number.</p></div>` : ""}
-    ${found.map((t) => html`<section class="card stack"><div class="split"><h2><code>${t.id}</code></h2>${t.blocked_at ? html`<span class="pill wait">Turned off by us</span>` : t.status === "active" ? html`<span class="pill on">Active</span>` : t.status === "disabled" ? html`<span class="pill off">Turned off by owner</span>` : html`<span class="pill wait">Not activated</span>`}</div>
-      <div class="list"><div><span class="muted">Came from</span>${t.batch_id ? html`<a href="/admin/batches/${t.batch_id}"><b>Batch</b></a>` : html`<b>Website order</b>`}</div>${p.access.team && t.owner_id ? html`<div><span class="muted">Customer</span><a href="/admin/customers/${t.owner_id}"><b>See details</b></a></div>` : ""}<div><span class="muted">Vehicle</span><b>${t.vehicle_no || "Not added"}</b></div><div><span class="muted">Phone</span><b>${mask(t.phone)}</b></div><div><span class="muted">Activated</span><b>${t.activated_at ? date(t.activated_at) : "No"}</b></div>${freeState(t) === "none" ? "" : html`<div><span class="muted">Free period</span><b>${freeState(t) === "refunded" ? "Refunded, paused until paid" : freeState(t) === "paid" ? "Paid, no end date" : `${freeState(t) === "free" ? "Until" : "Ended"} ${lastFreeDay(t.free_until!, t.time_zone)}`}</b></div>`}</div>
+    <form class="search" method="get" action="/admin/stickers"><input type="search" name="q" value="${q}" maxlength="80" aria-label="Sticker number, ID or vehicle number" placeholder="Number, ID or vehicle" /><button class="btn btn-main" type="submit">Find</button></form>
+    ${q && !found.length ? html`<div class="card empty"><h3>No sticker found</h3><p class="muted">Check the small number on the sticker, the ID (the 8 characters at the end of the QR link), or type the full vehicle number.</p></div>` : ""}
+    ${found.map((t) => html`<section class="card stack"><div class="split"><h2>${t.serial ? html`${showNumber(t.serial)} ` : ""}<code>${t.id}</code></h2>${t.blocked_at ? html`<span class="pill wait">Turned off by us</span>` : t.status === "active" ? html`<span class="pill on">Active</span>` : t.status === "disabled" ? html`<span class="pill off">Turned off by owner</span>` : html`<span class="pill wait">Not activated</span>`}</div>
+      <div class="list"><div><span class="muted">Came from</span>${t.batch_id ? html`<a href="/admin/batches/${t.batch_id}"><b>${t.batch_name || "Batch"}</b></a>` : html`<b>Website order</b>`}</div>${p.access.team && t.owner_id ? html`<div><span class="muted">Customer</span><a href="/admin/customers/${t.owner_id}"><b>See details</b></a></div>` : ""}<div><span class="muted">Vehicle</span><b>${t.vehicle_no || "Not added"}</b></div><div><span class="muted">Phone</span><b>${mask(t.phone)}</b></div><div><span class="muted">Activated</span><b>${t.activated_at ? date(t.activated_at) : "No"}</b></div>${freeState(t) === "none" ? "" : html`<div><span class="muted">Free period</span><b>${freeState(t) === "refunded" ? "Refunded, paused until paid" : freeState(t) === "paid" ? "Paid, no end date" : `${freeState(t) === "free" ? "Until" : "Ended"} ${lastFreeDay(t.free_until!, t.time_zone)}`}</b></div>`}</div>
       <div class="actions"><a class="btn btn-line" href="${tagOrigin}/${t.id}" target="_blank" rel="noopener">See scan page</a>
       ${p.access.stickers ? html`<form method="post" action="/admin/stickers/${t.id}/block"><input type="hidden" name="block" value="${t.blocked_at ? "0" : "1"}" /><button class="btn ${t.blocked_at ? "btn-main" : "btn-danger"}" type="submit">${t.blocked_at ? "Turn back on" : "Turn off"}</button></form>` : ""}</div></section>`)}</div>`);
 

@@ -26,15 +26,34 @@ export const qrPath = (QRCode, url, { x, y, size }) => {
   return d;
 };
 
-export const stickerSvg = (QRCode, { logo, designs }, theme, url) => {
+/** 31 → "0031", 12345 → "12345" */
+export const stickerNumber = (n) => String(n).padStart(4, "0");
+
+/** The small stock number as one path, in design units. Outlines, so a print shop never needs the font. */
+const numberPath = ({ width, d }, spot, n) => {
+  const text = stickerNumber(n);
+  const u = spot.size / 1000;
+  const left = spot.align === "right" ? spot.x - text.length * width * u : spot.x;
+  const f = (v) => Number(v.toFixed(2));
+  return [...text]
+    .map((digit, i) => d[digit].replace(/(-?\d+) (-?\d+)/g, (_, x, y) => `${f(left + (i * width + Number(x)) * u)} ${f(spot.y + Number(y) * u)}`))
+    .join("");
+};
+/** On some designs the brand line moves a little to make room for the number. */
+const brandShift = (a, numbered) => (numbered && a.number.brandShift) || 0;
+
+/** number is only for stickers printed in bulk. Leave it out for stickers bought on the website. */
+export const stickerSvg = (QRCode, { logo, designs, digits }, theme, url, number) => {
   const a = designs[theme];
+  const shift = brandShift(a, number);
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${a.mm.w}mm" height="${a.mm.h}mm" viewBox="0 0 ${a.w} ${a.h}">` +
     `<path d="${a.outline}" fill="${a.bg.rgb}"/>` +
-    a.shapes.map((s) => `<path d="${s.d}" fill="${s.fill.rgb}"/>`).join("") +
+    a.shapes.map((s) => `<path d="${s.d}" fill="${s.fill.rgb}"${s.brand && shift ? ` transform="translate(${shift} 0)"` : ""}/>`).join("") +
     `<path d="${a.notches}" fill="#fff"/>` +
     `<path d="${qrPath(QRCode, url, a.qr)}" fill="${a.qr.color.rgb}"/>` +
-    `<image href="data:image/png;base64,${logo}" x="${a.logo.x}" y="${a.logo.y}" width="${a.logo.size}" height="${a.logo.size}"/></svg>`
+    (number ? `<path d="${numberPath(digits, a.number, number)}" fill="${a.number.fill.rgb}"/>` : "") +
+    `<image href="data:image/png;base64,${logo}" x="${a.logo.x + shift}" y="${a.logo.y}" width="${a.logo.size}" height="${a.logo.size}"/></svg>`
   );
 };
 
@@ -42,10 +61,11 @@ export const stickerSvg = (QRCode, { logo, designs }, theme, url) => {
  * mode "home": A4 pages at actual size, several stickers per page, RGB for office and home printers.
  * mode "shop": one sticker per page at exact size with 3 mm bleed, trim marks set, CMYK with black QR.
  */
-export const stickersPdf = async ({ QRCode, PDFLib }, { logo, designs }, stickers, theme, mode) => {
+export const stickersPdf = async ({ QRCode, PDFLib }, { logo, designs, digits }, stickers, theme, mode) => {
   const { PDFDocument, StandardFonts, rgb, cmyk } = PDFLib;
   const a = designs[theme];
   const shop = mode === "shop";
+  const shift = brandShift(a, stickers.some((s) => s.number));
   const doc = await PDFDocument.create();
   doc.setTitle(`Smart Parking Stickers (${a.label}, ${a.mm.w} x ${a.mm.h} mm)`);
   const hex = (h) => rgb(...[1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255));
@@ -61,16 +81,17 @@ export const stickersPdf = async ({ QRCode, PDFLib }, { logo, designs }, sticker
   const paint = (page, d, left, top, fill) => page.drawSvgPath(d, { x: left, y: top, scale, color: color(fill), borderWidth: 0 });
   if (shop) artPage.drawRectangle({ x: 0, y: 0, width: artW, height: artH, color: color(a.bg) });
   else paint(artPage, a.outline, 0, artH, a.bg);
-  a.shapes.forEach((s) => paint(artPage, s.d, box, artH - box, s.fill));
+  a.shapes.forEach((s) => paint(artPage, s.d, box + (s.brand ? shift * scale : 0), artH - box, s.fill));
   if (shop) paint(artPage, a.notches, box, artH - box, { rgb: "#ffffff", cmyk: [0, 0, 0, 0] });
   const logoSize = a.logo.size * scale;
-  artPage.drawImage(await artDoc.embedPng(logo), { x: box + a.logo.x * scale, y: artH - box - a.logo.y * scale - logoSize, width: logoSize, height: logoSize });
+  artPage.drawImage(await artDoc.embedPng(logo), { x: box + (a.logo.x + shift) * scale, y: artH - box - a.logo.y * scale - logoSize, width: logoSize, height: logoSize });
   const [art] = await doc.embedPdf(await artDoc.save());
 
   /** Draws one sticker with its top-left corner at (left, top) in points, measured from the page bottom. */
-  const draw = (page, left, top, url) => {
+  const draw = (page, left, top, { url, number }) => {
     page.drawPage(art, { x: left - box, y: top + box - artH, width: artW, height: artH });
     paint(page, qrPath(QRCode, url, a.qr), left, top, a.qr.color);
+    if (number) paint(page, numberPath(digits, a.number, number), left, top, a.number.fill);
   };
 
   if (shop) {
@@ -79,7 +100,7 @@ export const stickersPdf = async ({ QRCode, PDFLib }, { logo, designs }, sticker
       const page = doc.addPage([w + 2 * b, h + 2 * b]);
       page.setBleedBox(0, 0, w + 2 * b, h + 2 * b);
       page.setTrimBox(b, b, w, h);
-      draw(page, b, b + h, s.url);
+      draw(page, b, b + h, s);
     }
     return doc.save();
   }
@@ -96,7 +117,7 @@ export const stickersPdf = async ({ QRCode, PDFLib }, { logo, designs }, sticker
     stickers.slice(i, i + perPage).forEach((s, k) => {
       const x = x0 + (k % cols) * (a.mm.w + gap);
       const y = margin + Math.floor(k / cols) * (a.mm.h + gap);
-      draw(page, x * PT, (A4.h - y) * PT, s.url);
+      draw(page, x * PT, (A4.h - y) * PT, s);
     });
     page.drawText("Print at 100% (actual size), not \"fit to page\". Check: this line is 50 mm.", { x: x0 * PT, y: 7 * PT, size: 8, font, color: grey });
     page.drawRectangle({ x: x0 * PT, y: 5 * PT, width: 50 * PT, height: 0.8, color: grey });
