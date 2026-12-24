@@ -3,8 +3,8 @@ import { cleanEmail, cleanPhone, hmacSha256Hex, timingSafeEqualStr } from "./uti
 /** Ticket designs, then the first designs (kept so older orders still load). */
 const THEMES = ["lime", "white", "green", "bike", "dark", "light", "physical"];
 
-/** Price per sticker in paise. Must match api/razorpay/tag-create-order.ts on the website. */
-export const UNIT_PRICE = { digital: 9900, physical: 39900 } as const;
+/** Prices for orders made before countries existed. Newer orders carry their own price, set by our server when the order was created. */
+const UNIT_PRICE = { digital: 9900, physical: 39900 } as const;
 export const MAX_QUANTITY = 50;
 
 export type VerifiedTagOrder = {
@@ -14,6 +14,10 @@ export type VerifiedTagOrder = {
   theme: string;
   quantity: number;
   amount: number;
+  currency: string;
+  /** What Razorpay converts a foreign payment to. Null if it didn't say. */
+  amountInr: number | null;
+  country: string;
   buyerPhone: string;
   /** Every email on the order (lowercase). Signing in with one of these can activate its stickers. */
   emails: string[];
@@ -61,6 +65,8 @@ export const verifyTagOrderPayment = async (
   return loadPaidTagOrder(orderId, paymentId, creds);
 };
 
+const inRupees = (p: any): number | null => (p.currency === "INR" ? p.amount : p.base_currency === "INR" && Number.isInteger(p.base_amount) ? p.base_amount : null);
+
 /** Reads an order and its payment from Razorpay and checks they are a fully paid sticker order. */
 export const loadPaidTagOrder = async (orderId: string, paymentId: string, creds: Creds): Promise<VerifiedTagOrder> => {
   const [order, payment] = await Promise.all([
@@ -72,18 +78,24 @@ export const loadPaidTagOrder = async (orderId: string, paymentId: string, creds
   if (notes.product !== "smart-tag-order") throw new NotATagOrder("This payment isn't for a Smart Parking Sticker.");
   const delivery: "digital" | "physical" = notes.deliveryType === "physical" ? "physical" : "digital";
   const quantity = Number(notes.quantity);
+  // Only our server can create orders with our key, so the price in the notes is one we set.
+  const unit = notes.unitPrice === undefined ? UNIT_PRICE[delivery] : Number(notes.unitPrice);
+  const currency = notes.unitPrice === undefined ? "INR" : String(order.currency);
 
   const valid =
     Number.isInteger(quantity) &&
     quantity >= 1 &&
     quantity <= MAX_QUANTITY &&
     order.id === orderId &&
-    order.currency === "INR" &&
-    order.amount === UNIT_PRICE[delivery] * quantity &&
+    Number.isInteger(unit) &&
+    unit > 0 &&
+    /^[A-Z]{3}$/.test(currency) &&
+    order.currency === currency &&
+    order.amount === unit * quantity &&
     payment.id === paymentId &&
     payment.order_id === orderId &&
     payment.status === "captured" &&
-    payment.currency === "INR" &&
+    payment.currency === currency &&
     payment.amount === order.amount;
 
   if (!valid) throw new Error("This payment has not been captured for a Smart Parking Sticker order.");
@@ -104,6 +116,9 @@ export const loadPaidTagOrder = async (orderId: string, paymentId: string, creds
     theme: THEMES.includes(notes.theme) ? notes.theme : "lime",
     quantity,
     amount: order.amount,
+    currency,
+    amountInr: inRupees(payment),
+    country: /^[A-Z]{2}$/.test(notes.country) ? notes.country : delivery === "physical" ? "IN" : "",
     buyerPhone: cleanPhone(notes.phone),
     emails,
   };
@@ -122,10 +137,10 @@ export const checkPaymentSignature = async (
 // ---------- one payment to keep a free sticker ----------
 
 /** The amount comes from our database, never from the browser. */
-export const createKeepOrder = async (tagId: string, amount: number, creds: Creds): Promise<string> => {
+export const createKeepOrder = async (tagId: string, amount: number, currency: string, creds: Creds): Promise<string> => {
   const order = await fetchRazorpay("orders", creds, {
     amount,
-    currency: "INR",
+    currency,
     receipt: `keep-${tagId}`,
     partial_payment: false,
     notes: { product: "smart-tag-keep", tag: tagId },
@@ -135,10 +150,10 @@ export const createKeepOrder = async (tagId: string, amount: number, creds: Cred
 };
 
 /** The captured payment for one of our saved orders, or null if it hasn't been paid. */
-export const findKeepPayment = async (saved: { order_id: string; amount: number }, creds: Creds): Promise<string | null> => {
+export const findKeepPayment = async (saved: { order_id: string; amount: number; currency?: string }, creds: Creds): Promise<{ id: string; amountInr: number | null } | null> => {
   const list = await fetchRazorpay(`orders/${encodeURIComponent(saved.order_id)}/payments`, creds);
   const paid = (Array.isArray(list?.items) ? list.items : []).find(
-    (p: any) => p.order_id === saved.order_id && p.status === "captured" && p.currency === "INR" && p.amount === saved.amount
+    (p: any) => p.order_id === saved.order_id && p.status === "captured" && p.currency === (saved.currency ?? "INR") && p.amount === saved.amount
   );
-  return paid ? String(paid.id) : null;
+  return paid ? { id: String(paid.id), amountInr: inRupees(paid) } : null;
 };

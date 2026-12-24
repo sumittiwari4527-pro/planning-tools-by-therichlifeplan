@@ -7,14 +7,15 @@ import { HTTPException } from "hono/http-exception";
 import { accountMessagePage } from "./account-views";
 import { CHANNELS, createAdminDb, CUSTOMER_FILTERS, type CustomerFilter, saleRule, type Channel } from "./admin-db";
 import {
-  adminHomePage, batchesPage, batchPage, customerPage, customersPage, newBatchPage, ordersPage, stickersPage, teamPage,
+  adminHomePage, batchesPage, batchPage, countriesPage, customerPage, customersPage, newBatchPage, ordersPage, stickersPage, teamPage,
   type Access, type BatchForm, type Page,
 } from "./admin-views";
 import { currentUser } from "./auth";
+import { countryName, CURRENCIES, canSell, DEFAULT_MARKETS, ELSEWHERE, isCountry, PRODUCT_IDS, PRODUCTS, type Market } from "./markets";
 import { createDb, type User } from "./db";
 import type { Bindings, Env } from "./env";
-import { rupees } from "./free-period";
-import { cleanEmail, cleanPhone, cleanText, TAG_ID_PATTERN } from "./util";
+import { money as showMoney, rupees } from "./free-period";
+import { cleanEmail, cleanPhone, cleanText, TAG_ID_PATTERN, unsubscribeToken } from "./util";
 
 type AdminEnv = Env & { Variables: { user: User; access: Access } };
 type Ctx = Context<AdminEnv>;
@@ -67,6 +68,8 @@ admin.onError((err, c) => {
 const DONE: Record<string, string> = {
   created: "Stickers created. Open Print files to download the PDF.",
   deleted: "Batch deleted.",
+  country: "Saved. The website uses this straight away.",
+  uncountry: "Removed. That country now follows Everywhere else.",
   saved: "Saved.",
   paid: "Payment added.",
   cancelled: "Payment cancelled.",
@@ -111,14 +114,16 @@ const readBatch = (f: BatchForm, money: boolean, channel: string) => {
   const errors: string[] = [];
   const customer = money ? paise(f.customer_price, 100_000) : 0;
   const mine = money ? paise(f.my_price, 100_000) : 0;
-  if (customer === null || mine === null) errors.push("Prices must be rupee amounts, such as 199 or 149.50.");
+  if (customer === null || mine === null) errors.push("Prices must be amounts such as 199 or 149.50.");
   let months = 0;
   let keep = 0;
+  let currency = "INR";
   if (channel === "free" && money) {
     if (!FREE_MONTHS.includes(f.free_months)) errors.push("Choose how long the stickers are free.");
     months = Number(f.free_months) || 0;
     const price = paise(f.keep_price, 100_000);
-    if (months && (!price || price < 100)) errors.push("Enter the price after the free period, at least ₹1.");
+    if (months && (!price || price < 100)) errors.push("Enter the price after the free period, at least 1.");
+    if (months) currency = (CURRENCIES as readonly string[]).includes(f.keep_currency) ? f.keep_currency : "INR";
     keep = months ? price ?? 0 : 0;
   }
   const name = cleanText(f.name, 80);
@@ -127,7 +132,7 @@ const readBatch = (f: BatchForm, money: boolean, channel: string) => {
   if ((f.contact_phone ?? "").trim() && !phone) errors.push("Their phone number doesn't look right.");
   return {
     errors,
-    input: { name, contact_name: cleanText(f.contact_name, 80), contact_phone: phone, note: cleanText(f.note, 300), customer_price: customer ?? 0, my_price: mine ?? 0, free_months: months, keep_price: keep },
+    input: { name, contact_name: cleanText(f.contact_name, 80), contact_phone: phone, note: cleanText(f.note, 300), customer_price: customer ?? 0, my_price: mine ?? 0, free_months: months, keep_price: keep, keep_currency: currency },
   };
 };
 
@@ -184,7 +189,7 @@ admin.post("/batches/:id", need("create"), async (c) => {
   if (saleRule(b.channel) === "none") input.customer_price = input.my_price = 0;
   if (errors.length) return renderBatch(c, errors.join(" "));
   await adb(c).updateBatch(b.id, input, money);
-  await log(c, `Edited batch: ${input.name}${money && input.my_price !== b.my_price ? ` (you get ${rupees(b.my_price)} → ${rupees(input.my_price)})` : ""}${money && (input.free_months !== b.free_months || input.keep_price !== b.keep_price) ? ` (free ${input.free_months || "no end"} months, then ${rupees(input.keep_price)})` : ""}`);
+  await log(c, `Edited batch: ${input.name}${money && input.my_price !== b.my_price ? ` (you get ${rupees(b.my_price)} → ${rupees(input.my_price)})` : ""}${money && (input.free_months !== b.free_months || input.keep_price !== b.keep_price || input.keep_currency !== b.keep_currency) ? ` (free ${input.free_months || "no end"} months, then ${showMoney(input.keep_price, input.keep_currency)})` : ""}`);
   return c.redirect(`/admin/batches/${b.id}?done=saved`);
 });
 admin.post("/batches/:id/sold", need("money"), async (c) => {
@@ -245,6 +250,52 @@ admin.get("/batches/:id/stickers.csv", async (c) => {
   });
 });
 
+// ---------------------------------------------------------------- countries (owner and admins only)
+
+const markets = (c: Ctx) => createDb(c.env.DB).listMarkets();
+const renderCountries = async (c: Ctx, err?: string, open?: string) => {
+  const [list, sales] = await Promise.all([markets(c), adb(c).salesByCountry()]);
+  return c.html(countriesPage(view(c, err), list, sales, open), err ? 400 : 200);
+};
+admin.get("/countries", need("team"), (c) => renderCountries(c, undefined, c.req.query("open")));
+
+admin.post("/countries", need("team"), async (c) => {
+  const f = await formOf(c);
+  const country = f.country === ELSEWHERE ? ELSEWHERE : (f.country ?? "").toUpperCase();
+  if (country !== ELSEWHERE && !isCountry(country)) return renderCountries(c, "Choose a country.");
+  const list = await markets(c);
+  const old = list.find((m) => m.country === country);
+  if (f.add === "1") {
+    if (old) return renderCountries(c, `${countryName(country)} is already in the list.`, country);
+    // Starts with everything off, so nothing is sold until prices are filled in.
+    const off = Object.fromEntries(PRODUCT_IDS.map((id) => [id, { on: false, price: 0 }])) as Market["products"];
+    await adb(c).saveMarket({ country, currency: "INR", products: off });
+    await log(c, `Added country: ${countryName(country)} (nothing on sale yet)`);
+    return c.redirect(`/admin/countries?open=${country}#c-${country}`);
+  }
+  if (!old) return renderCountries(c, "Add the country first.");
+  if (!(CURRENCIES as readonly string[]).includes(f.currency)) return renderCountries(c, "Choose a currency.", country);
+  const products = {} as Market["products"];
+  for (const id of PRODUCT_IDS) {
+    const allowed = canSell(id, country);
+    const price = paise(f[`price_${id}`], 100_000);
+    const on = allowed && f[`on_${id}`] === "1";
+    if (price === null || (on && (price ?? 0) < 100)) return renderCountries(c, `${countryName(country)}: enter a price of at least 1 for ${PRODUCTS[id].label.toLowerCase()}, or turn it off.`, country);
+    products[id] = { on, price: allowed ? price : 0 };
+  }
+  await adb(c).saveMarket({ country, currency: f.currency, products });
+  await log(c, `Country ${countryName(country)}: ${PRODUCT_IDS.filter((id) => canSell(id, country)).map((id) => `${PRODUCTS[id].label.toLowerCase()} ${products[id].on ? showMoney(products[id].price, f.currency) : "off"}`).join(", ")}`);
+  return c.redirect(`/admin/countries?done=country&open=${country === ELSEWHERE ? "*" : country}`);
+});
+admin.post("/countries/remove", need("team"), async (c) => {
+  const country = (await formOf(c)).country ?? "";
+  if (DEFAULT_MARKETS.some((m) => m.country === country)) return renderCountries(c, "India and Everywhere else can be turned off, but not removed.");
+  if (!isCountry(country)) return renderCountries(c, "Choose a country.");
+  await adb(c).removeMarket(country);
+  await log(c, `Removed country: ${countryName(country)}`);
+  return c.redirect("/admin/countries?done=uncountry");
+});
+
 // ---------------------------------------------------------------- customers (owner and admins only: full contact details)
 
 admin.get("/customers", need("team"), async (c) => {
@@ -252,14 +303,36 @@ admin.get("/customers", need("team"), async (c) => {
   const show = c.req.query("show") ?? "";
   const filter: CustomerFilter = Object.hasOwn(CUSTOMER_FILTERS, show) ? (show as CustomerFilter) : "all";
   const pageNo = whole(c.req.query("page"), 1, 9999) ?? 1;
-  const [rows, counts] = await Promise.all([adb(c).listCustomers(q, filter, 31, (pageNo - 1) * 30), adb(c).customerCounts(monthStart())]);
-  return c.html(customersPage(view(c), rows.slice(0, 30), counts, { q, filter, pageNo, more: rows.length > 30 }));
+  const country = isCountry(c.req.query("country") ?? "") ? c.req.query("country")! : "";
+  const [rows, counts, countries] = await Promise.all([
+    adb(c).listCustomers(q, filter, country, 31, (pageNo - 1) * 30),
+    adb(c).customerCounts(monthStart()),
+    adb(c).customerCountries(),
+  ]);
+  return c.html(customersPage(view(c), rows.slice(0, 30), counts, { q, filter, country, countries, pageNo, more: rows.length > 30 }));
+});
+/** Everyone who said yes, for an email tool. Each row has that person's own unsubscribe link. */
+admin.get("/customers/offers.csv", need("team"), async (c) => {
+  const channel = c.req.query("channel") === "whatsapp" ? "whatsapp" : "email";
+  const people = await adb(c).listOfferYes(channel);
+  // Quoted, and a leading = + - @ is defused so a spreadsheet can't run a name as a formula.
+  const cell = (v: string) => `"${(/^[=+\-@\t]/.test(v) && !/^\+\d+$/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`;
+  const rows = await Promise.all(
+    people.map(async (p) =>
+      [p.address, p.name, p.country, new Date(p.created_at).toISOString(), `${c.env.ACCOUNT_ORIGIN}/unsubscribe?u=${p.user_id}&t=${await unsubscribeToken(c.env.TAG_LINK_SECRET, p.user_id)}`].map(cell).join(",")
+    )
+  );
+  await log(c, `Downloaded the ${channel === "email" ? "email" : "WhatsApp"} offers list (${people.length} people)`);
+  return c.body([`${channel},name,country,agreed_on,unsubscribe_link`, ...rows].join("\n") + "\n", 200, {
+    "Content-Type": "text/csv; charset=utf-8",
+    "Content-Disposition": `attachment; filename="offers-${channel}.csv"`,
+  });
 });
 admin.get("/customers/:key", need("team"), async (c) => {
   const customer = await adb(c).getCustomer(c.req.param("key") ?? "");
   if (!customer) return c.html(message(c, "Customer not found", "They may have signed in since, which moves them to their own account. Search again.", "/admin/customers", "All customers"), 404);
-  const { tags, orders } = await adb(c).customerDetails(customer);
-  return c.html(customerPage(view(c), customer, tags, orders));
+  const { tags, orders, consents } = await adb(c).customerDetails(customer);
+  return c.html(customerPage(view(c), customer, tags, orders, consents));
 });
 
 // ---------------------------------------------------------------- orders and stickers

@@ -8,7 +8,7 @@ import physicalTemplateUrl from "../parking/assets/parking-template-physical.svg
 import option2CarUrl from "./assets/option2-car-hero.webp?url";
 import moneyFlowPreviewUrl from "./assets/moneyflow-dashboard-preview.svg?url";
 import { trackMetaEvent } from "../../utils/metaPixel";
-import { TAG_DESIGNS, buildStickerForUrl, tagDemoUrl, tagsEnabled } from "../parking/tags";
+import { TAG_DESIGNS, buildStickerForUrl, formatMoney, tagDemoUrl, tagsEnabled, useTagStore } from "../parking/tags";
 
 // With the ID-based tag service switched on, people buy first and add their details when they activate.
 const TAGS = tagsEnabled();
@@ -87,6 +87,10 @@ export function ProductDetailPage({
   onAlreadyPurchased?: () => void;
 }) {
   const isParking = product.slug === "smart-parking-sticker";
+  const { store } = useTagStore();
+  // The lowest price sold here, or India's if nothing is on sale in this country (checkout explains that).
+  const onSale = TAGS ? [store.products.digital, store.products.physical].filter((x) => x.on).map((x) => x.price) : [];
+  const stickerPrice = onSale.length ? formatMoney(Math.min(...onSale), store.currency) : "₹99";
   const [ticketDesigns, setTicketDesigns] = useState<{ src: string; label: string }[]>(() => TAG_DESIGNS.map((d) => ({ src: "", label: d.label })));
 
   useEffect(() => {
@@ -172,7 +176,7 @@ export function ProductDetailPage({
                     {TAGS ? "Get My Sticker" : "Create My Sticker"} <ArrowRight size={19} />
                   </button>
                   <div className="shrink-0 border-l border-white/45 pl-3 sm:pl-6">
-                    <div className="text-2xl font-bold text-white sm:text-3xl">₹99</div>
+                    <div className="text-2xl font-bold text-white sm:text-3xl">{stickerPrice}</div>
                     <div className="mt-1 text-xs text-slate-300 sm:text-sm">one-time payment</div>
                   </div>
                 </div>
@@ -306,7 +310,7 @@ export function ProductDetailPage({
                 <div className="text-xs font-mono uppercase tracking-widest text-[#4f46e5]">Simple purchase</div>
                 <h2 className="mt-2 text-2xl font-bold text-[#0f1523]" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>{TAGS ? "Buy. Stick. Activate." : "Personalize. Preview. Buy."}</h2>
                 <p className="mt-4 text-sm leading-7 text-[#6b7a99]">{TAGS ? "Pick a design and how many you need. After paying, scan your sticker, sign in with Google and add your vehicle number and phone. Buying for someone else? Share the activation link with them." : "Create your sticker first. You will see the personalized preview before the payment step."}</p>
-                <button type="button" onClick={onPrimaryAction} className="mt-6 inline-flex items-center gap-2 rounded-2xl bg-[#00c878] px-5 py-3 text-sm font-bold text-[#03121d] hover:bg-[#18d688] cursor-pointer">{TAGS ? "Get My Sticker" : "Create My Sticker"} · ₹99 <ArrowRight size={16} /></button>
+                <button type="button" onClick={onPrimaryAction} className="mt-6 inline-flex items-center gap-2 rounded-2xl bg-[#00c878] px-5 py-3 text-sm font-bold text-[#03121d] hover:bg-[#18d688] cursor-pointer">{TAGS ? "Get My Sticker" : "Create My Sticker"} · {stickerPrice} <ArrowRight size={16} /></button>
               </div>
             </div>
           </section>
@@ -341,7 +345,7 @@ export function ProductDetailPage({
             <div className="mx-auto max-w-2xl">
               <div className="text-3xl font-bold text-white sm:text-4xl" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>Ready to create yours?</div>
               <p className="mt-3 text-sm leading-6 text-slate-400">{TAGS ? "Buy now, activate in a minute." : "Personalize it, preview it, then decide."}</p>
-              <button type="button" onClick={onPrimaryAction} className="mt-6 inline-flex items-center gap-2 rounded-2xl bg-[#00c878] px-7 py-3.5 text-sm font-bold text-[#03121d] hover:bg-[#18d688] cursor-pointer">{TAGS ? "Get My Sticker" : "Create My Sticker"} · ₹99 <ArrowRight size={16} /></button>
+              <button type="button" onClick={onPrimaryAction} className="mt-6 inline-flex items-center gap-2 rounded-2xl bg-[#00c878] px-7 py-3.5 text-sm font-bold text-[#03121d] hover:bg-[#18d688] cursor-pointer">{TAGS ? "Get My Sticker" : "Create My Sticker"} · {stickerPrice} <ArrowRight size={16} /></button>
             </div>
           </section>
         </main>

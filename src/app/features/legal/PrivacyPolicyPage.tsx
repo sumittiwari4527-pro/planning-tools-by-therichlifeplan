@@ -12,7 +12,7 @@ export function PrivacyPolicyPage() {
           <h1 className="text-4xl sm:text-5xl font-bold tracking-tight mb-4" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>
             Privacy Policy
           </h1>
-          <p className="text-[#c4cad9]">Last updated: 23 December 2026</p>
+          <p className="text-[#c4cad9]">Last updated: 24 December 2026</p>
         </div>
       </section>
 
@@ -44,9 +44,11 @@ export function PrivacyPolicyPage() {
               <li><strong>Smart Parking Sticker information:</strong> name, phone number, email address if supplied, vehicle identifier/registration information, WhatsApp number and emergency contact name and number if you add them, sticker style, delivery selection, and order-related identifiers.</li>
               <li><strong>Account information:</strong> if you sign in with Google, your name, email address, and Google account identifier. We do not receive your Google password and do not access your Gmail, contacts, or files.</li>
               <li><strong>Sticker scan activity:</strong> the time a sticker page was opened and which contact button was used. We do not store the IP address, location, or device details of the person who scanned in this scan log.</li>
+              <li><strong>Country and time zone:</strong> worked out from your internet connection when you visit our sticker pages, so we can show local prices, dates and emergency numbers. We save your country and time zone with your account, order or sticker, but not your exact location. For someone scanning a sticker, the country is used to show the page and is not saved.</li>
+              <li><strong>Your choice about offers:</strong> whether you agreed to receive offers by email or WhatsApp, the address or number, the wording you were shown, your country, and the date and time.</li>
               <li><strong>Transaction information:</strong> order number, payment status, payment identifier, product purchased, currency, and related transaction metadata. We do not intentionally collect or store your full card number or banking credentials.</li>
               <li><strong>Technical information:</strong> information that may be automatically provided by your browser, hosting provider, security services, or third-party payment/form providers, such as IP address, device/browser information, timestamps, and request information.</li>
-              <li><strong>Advertising measurement information:</strong> on our product and checkout pages, the Meta Pixel sends Meta information such as the pages visited, the product viewed, whether checkout was started or a purchase completed, the purchase value and order or payment reference, and your IP address and browser information.</li>
+              <li><strong>Advertising measurement information:</strong> on our product and checkout pages, except for visitors whose device is set to a European time zone, the Meta Pixel sends Meta information such as the pages visited, the product viewed, whether checkout was started or a purchase completed, the purchase value and order or payment reference, and your IP address and browser information.</li>
               <li><strong>Calculator inputs:</strong> information you enter into our calculators may be processed in your browser to generate results. Unless a feature specifically states otherwise, we do not require you to create an account or submit calculator inputs to us.</li>
             </ul>
           </section>
@@ -59,6 +61,7 @@ export function PrivacyPolicyPage() {
               <li>processing and confirming purchases and payments;</li>
               <li>creating, delivering, and supporting Smart Parking Stickers and digital products;</li>
               <li>communicating about an order, support request, or service issue;</li>
+              <li>sending offers and news about our products, only if you agreed. You can stop at any time in your account or with the unsubscribe link in each email, and this does not affect your stickers;</li>
               <li>preventing fraud, misuse, security incidents, and unauthorized transactions;</li>
               <li>maintaining, troubleshooting, and improving the website and services;</li>
               <li>measuring how our advertising performs and showing relevant ads on Meta services such as Facebook and Instagram;</li>
@@ -103,7 +106,7 @@ export function PrivacyPolicyPage() {
 
           <section>
             <h2>10. Cookies and similar technologies</h2>
-            <p><strong>Advertising cookies:</strong> we use the Meta Pixel, which can set and read cookies to measure our ads and help show relevant ads on Meta services. It loads when you open our product or checkout pages, and may stay active while you continue browsing the site in the same visit. It is not used on our account pages or on the pages opened by scanning an account-managed sticker.</p>
+            <p><strong>Advertising cookies:</strong> we use the Meta Pixel, which can set and read cookies to measure our ads and help show relevant ads on Meta services. It loads when you open our product or checkout pages, unless your device is set to a European time zone, and may stay active while you continue browsing the site in the same visit. It is not used on our account pages or on the pages opened by scanning an account-managed sticker.</p>
             <p><strong>Your choices:</strong> you can limit this by blocking third-party cookies or trackers in your browser, using a content blocker, or changing your ad preferences in your Facebook or Instagram settings. Our products still work if the Pixel is blocked.</p>
             <p><strong>Other technologies:</strong> we do not sell browsing profiles. The website and its third-party services may also use cookies, local/session storage, scripts, or similar technologies where necessary for functionality, security, payment checkout, preferences, or service operation. Third-party providers may set their own technologies when you interact with their services. If you sign in, we set a cookie to keep you signed in.</p>
           </section>

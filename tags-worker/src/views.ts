@@ -1,6 +1,6 @@
 import { html, raw } from "hono/html";
 import type { Tag, TagDetails } from "./db";
-import { monthsText, rupees, type Terms } from "./free-period";
+import { money, monthsText, type Terms } from "./free-period";
 import { whatsappDigits } from "./util";
 
 const STYLE = raw(`<style>
@@ -55,7 +55,7 @@ export const ICON = {
 
 // ---------------------------------------------------------------- scan page
 
-export const scanPage = (tag: Tag | (TagDetails & { id: string }), siteOrigin: string, opts: { demo?: boolean; /** Free period over and not paid: only the emergency contact stays. */ paused?: string } = {}) => {
+export const scanPage = (tag: Tag | (TagDetails & { id: string }), siteOrigin: string, opts: { demo?: boolean; /** Free period over and not paid: only the emergency contact stays. */ paused?: string; /** Medical help number where the scanner is. */ emergency?: string | null } = {}) => {
   const waNumber = whatsappDigits(tag.whatsapp_phone || tag.phone);
   const waText = encodeURIComponent(
     `Hi, I scanned the Smart Parking Sticker on your vehicle ${tag.vehicle_no}. `
@@ -103,7 +103,9 @@ export const scanPage = (tag: Tag | (TagDetails & { id: string }), siteOrigin: s
                 <div class="label">${ICON.alert} Emergency only</div>
                 <div class="note" style="color:#7f1d1d">Accident or someone hurt? Call the owner's emergency contact${tag.emergency_name ? html` (${tag.emergency_name})` : ""}.</div>
                 <a class="btn btn-red" data-action="emergency" href="tel:${tag.emergency_phone}">${ICON.phone} Call emergency contact</a>
-                <a class="note" href="tel:112" style="text-align:center">If someone needs medical help, call <b>112</b> first.</a>
+                ${opts.emergency
+                  ? html`<a class="note" href="tel:${opts.emergency}" style="text-align:center">If someone needs medical help, call <b>${opts.emergency}</b> first.</a>`
+                  : html`<p class="note" style="text-align:center;margin:0">If someone needs medical help, call your <b>local emergency number</b> first.</p>`}
               </div>`
             : ""}
         </div>
@@ -130,7 +132,7 @@ export const notActivatedPage = (tagId: string, accountOrigin: string, terms: Te
         <div class="hero">${brand}<h1>This sticker isn't set up yet</h1><p>The owner hasn't added their contact details.</p></div>
         <div class="body">
           <p class="note" style="font-size:15px;margin:0">Is this your sticker? Set it up in under a minute: sign in with Google and add your vehicle number and phone.</p>
-          ${terms ? html`<div class="box note" style="font-size:15px;color:var(--ink)"><b>Free for ${monthsText(terms.months)}</b>, then ${rupees(terms.price)} once to keep using it. You don't pay anything now.</div>` : ""}
+          ${terms ? html`<div class="box note" style="font-size:15px;color:var(--ink)"><b>Free for ${monthsText(terms.months)}</b>, then ${money(terms.price, terms.currency)} once to keep using it. You don't pay anything now.</div>` : ""}
           <a class="btn btn-green" href="${accountOrigin}/activate/${tagId}">Activate this sticker</a>
         </div>
       </div>

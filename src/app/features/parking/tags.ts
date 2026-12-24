@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { svgToDataUrl, type ParkingTheme } from "./parking";
 import { buildParkingTemplateSvg } from "./parkingTemplates";
@@ -13,8 +14,51 @@ export const TAGS_BASE_URL = String(import.meta.env.VITE_TAGS_BASE_URL || "")
 
 export const tagsEnabled = () => TAGS_BASE_URL.length > 0;
 
-/** Price per sticker in rupees. Must match api/razorpay/tag-create-order.ts. */
-export const TAG_UNIT_PRICE = { digital: 99, physical: 399 } as const;
+/** What is on sale in one country. Set in the admin dashboard under Countries. Prices are in the smallest unit (paise, cents). */
+export type TagStore = {
+  country: string;
+  name: string;
+  currency: string;
+  products: Record<"digital" | "physical", { on: boolean; price: number }>;
+  countries: { code: string; name: string }[];
+};
+
+/** Shown while the real one loads, and if it can't load. The server always checks the price again before payment. */
+const INDIA_STORE: TagStore = {
+  country: "IN",
+  name: "India",
+  currency: "INR",
+  products: { digital: { on: true, price: 9900 }, physical: { on: true, price: 39900 } },
+  countries: [],
+};
+
+/** Prices for the visitor's country, or for `country` if they picked one. */
+export const useTagStore = (country?: string) => {
+  const [store, setStore] = useState(INDIA_STORE);
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    if (!tagsEnabled()) return;
+    let active = true;
+    fetch(`${TAGS_BASE_URL}/api/store${country === undefined ? "" : `?country=${encodeURIComponent(country)}`}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((data) => active && setStore(data as TagStore))
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [country, version]);
+  return { store, reload: () => setVersion((v) => v + 1) };
+};
+
+/** 9900 INR → ₹99, 499 USD → $4.99 */
+export const formatMoney = (amount: number, currency: string) =>
+  new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-US", {
+    style: "currency",
+    currency,
+    minimumFractionDigits: amount % 100 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(amount / 100);
+
 export const TAG_MAX_QUANTITY = 50;
 
 /** Session key holding the Razorpay proof between checkout and the order page. */

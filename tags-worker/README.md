@@ -189,3 +189,16 @@ Free giveaway batches have a free period and a price, both typed in when the bat
 The owner pays at `/dashboard/<id>/pay`. Each sticker has one Razorpay order (`tag_payments`), so it can't be paid twice. The payment is recorded when the payment window closes, by the webhook, or on the next tap of Pay, whichever comes first.
 
 Needs `npm run db:migrate:remote` (0003). Until it runs, `/admin` is unavailable and everything else works as before.
+
+## Countries and offers
+
+**Countries** (`/admin/countries`, owner and admins): which products are on sale in each country, the currency and the price. Tables `markets` and `market_products`; `*` covers every country without its own row. `GET /api/store` gives the website the price for the visitor's country, and the website's server reads it again when it creates the Razorpay order. To sell a new product, add it to `PRODUCTS` in `src/markets.ts`.
+
+- `orders.amount` and `tag_payments.amount` are in the customer's currency. `amount_inr` is Razorpay's rupee value; all dashboard totals use it.
+- Foreign currencies need International Payments switched on in Razorpay.
+- Location comes from Cloudflare (country and time zone only) and is always optional. Free periods end at midnight in the customer's time zone.
+- Emergency numbers are in `src/markets.ts`. Add a country only after checking its number; others show "your local emergency number".
+
+**Offers:** customers are asked once, after activating a sticker or in their account. Each answer is a new row in `consents` with the exact wording. The newest row per channel is the current answer. Only send offers to people in Customers → "Said yes to offers", and use each person's own unsubscribe link.
+
+Needs `npm run db:migrate:remote` (0004). Until it runs, `/admin` is unavailable, the website sells at the first prices, and nobody is asked about offers.
