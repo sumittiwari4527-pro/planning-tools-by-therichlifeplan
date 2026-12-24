@@ -5,9 +5,9 @@ import type { Context } from "hono";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
 import { accountMessagePage } from "./account-views";
-import { CHANNELS, createAdminDb, saleRule, type Channel } from "./admin-db";
+import { CHANNELS, createAdminDb, CUSTOMER_FILTERS, type CustomerFilter, saleRule, type Channel } from "./admin-db";
 import {
-  adminHomePage, batchesPage, batchPage, newBatchPage, ordersPage, stickersPage, teamPage,
+  adminHomePage, batchesPage, batchPage, customerPage, customersPage, newBatchPage, ordersPage, stickersPage, teamPage,
   type Access, type BatchForm, type Page,
 } from "./admin-views";
 import { currentUser } from "./auth";
@@ -88,6 +88,12 @@ const log = (c: Ctx, action: string) => adb(c).log(c.get("user").email, action);
 const formOf = async (c: Ctx): Promise<BatchForm> =>
   Object.fromEntries(Object.entries(await c.req.parseBody()).map(([k, v]) => [k, typeof v === "string" ? v : ""]));
 
+/** Start of this month in India (UTC+5:30). */
+const monthStart = () => {
+  const ist = new Date(Date.now() + 19_800_000);
+  return Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), 1) - 19_800_000;
+};
+
 /** "" → 0, "149.50" → 14950 paise, anything odd → null. */
 const paise = (value: string | undefined, max: number) => {
   const v = (value ?? "").trim();
@@ -128,10 +134,7 @@ const readBatch = (f: BatchForm, money: boolean, channel: string) => {
 // ---------------------------------------------------------------- overview
 
 admin.get("/", async (c) => {
-  // Start of this month in India (UTC+5:30).
-  const ist = new Date(Date.now() + 19_800_000);
-  const monthStart = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), 1) - 19_800_000;
-  const [totals, batches] = await Promise.all([adb(c).totals(monthStart), adb(c).listBatches()]);
+  const [totals, batches] = await Promise.all([adb(c).totals(monthStart()), adb(c).listBatches()]);
   return c.html(adminHomePage(view(c), totals, batches));
 });
 
@@ -240,6 +243,23 @@ admin.get("/batches/:id/stickers.csv", async (c) => {
     "Content-Type": "text/csv; charset=utf-8",
     "Content-Disposition": `attachment; filename="stickers-${b.id}.csv"`,
   });
+});
+
+// ---------------------------------------------------------------- customers (owner and admins only: full contact details)
+
+admin.get("/customers", need("team"), async (c) => {
+  const q = cleanText(c.req.query("q"), 80);
+  const show = c.req.query("show") ?? "";
+  const filter: CustomerFilter = Object.hasOwn(CUSTOMER_FILTERS, show) ? (show as CustomerFilter) : "all";
+  const pageNo = whole(c.req.query("page"), 1, 9999) ?? 1;
+  const [rows, counts] = await Promise.all([adb(c).listCustomers(q, filter, 31, (pageNo - 1) * 30), adb(c).customerCounts(monthStart())]);
+  return c.html(customersPage(view(c), rows.slice(0, 30), counts, { q, filter, pageNo, more: rows.length > 30 }));
+});
+admin.get("/customers/:key", need("team"), async (c) => {
+  const customer = await adb(c).getCustomer(c.req.param("key") ?? "");
+  if (!customer) return c.html(message(c, "Customer not found", "They may have signed in since, which moves them to their own account. Search again.", "/admin/customers", "All customers"), 404);
+  const { tags, orders } = await adb(c).customerDetails(customer);
+  return c.html(customerPage(view(c), customer, tags, orders));
 });
 
 // ---------------------------------------------------------------- orders and stickers

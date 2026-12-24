@@ -178,7 +178,7 @@ Setup, once:
 1. `npx wrangler secret put OWNER_EMAIL --env=""` and enter the Google account that owns the dashboard.
 2. `npm run db:migrate:remote` to add the admin tables. Until this runs, only `/admin` is affected: scans, activation and customer accounts keep working.
 
-Who can do what: the **owner** does everything; an **admin** does everything except manage admins; a **manager** sees batches and finds stickers, plus whichever of "create stickers", "see money" and "turn stickers off" are switched on. Access is checked in the database on every request.
+Who can do what: the **owner** does everything; an **admin** does everything except manage admins; a **manager** sees batches and finds stickers, plus whichever of "create stickers", "see money" and "turn stickers off" are switched on. Only the owner and admins can open Customers, because it shows full contact details. Access is checked in the database on every request.
 
 When a sticker counts as sold: website = paid orders; Amazon = sold minus returned, typed in from Amazon's reports; shop = when a customer activates it; society and other = the whole batch at once; free and website stock = never. `my_price` is what we receive per sticker. Amounts are in paise.
 

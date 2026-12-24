@@ -1,8 +1,9 @@
 import { html, raw } from "hono/html";
 import { flashBox, shell } from "./account-views";
-import { saleRule, type AdminOrder, type AdminTag, type BatchStats, type KeepPayment, type Payment, type Staff } from "./admin-db";
+import { saleRule, type AdminOrder, type AdminTag, type BatchStats, type Customer, type CustomerFilter, type CustomerTag, type KeepPayment, type Payment, type Staff } from "./admin-db";
 import type { User } from "./db";
-import { freeState, lastFreeDay, monthsText, rupees } from "./free-period";
+import { whatsappDigits } from "./util";
+import { freeState, lastExtraDay, lastFreeDay, monthsText, rupees } from "./free-period";
 
 export type Access = { role: "owner" | "admin" | "manager"; create: boolean; money: boolean; stickers: boolean; team: boolean };
 export type Page = { user: User; access: Access; siteOrigin: string; flash?: { kind: "ok" | "err"; text: string } };
@@ -38,13 +39,14 @@ const STYLE = raw(`<style>
 .owed{color:#8a5a00}select,input[type=number],input[type=search]{width:100%;padding:12px 14px;border:1px solid #cfd6e4;border-radius:12px;font:400 16px Inter,system-ui,sans-serif;background:#fff;color:var(--ink)}
 textarea.note{font:400 16px Inter,system-ui,sans-serif}.designs{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}@media(min-width:640px){.designs{grid-template-columns:repeat(4,1fr)}}
 .search{display:flex;gap:8px}.search input{min-width:0}.narrow{max-width:760px}
-[hidden]{display:none!important}
+[hidden]{display:none!important}@media(max-width:899px){.first-on-phone{order:-1}}
 </style>`);
 
 const page = (p: Page, title: string, active: string, body: unknown) => {
   const tabs: [string, string, string, boolean][] = [
     ["home", "/admin", "Overview", true],
     ["batches", "/admin/batches", "Batches", true],
+    ["customers", "/admin/customers", "Customers", p.access.team],
     ["orders", "/admin/orders", "Website orders", p.access.money],
     ["stickers", "/admin/stickers", "Find a sticker", true],
     ["team", "/admin/team", "Team", p.access.team],
@@ -223,6 +225,80 @@ export const ordersPage = (p: Page, orders: AdminOrder[], pageNo: number, more: 
       <div class="nums">${o.total ? html`<span><b>${o.set_up}</b> of ${o.total} activated</span>` : html`<span>Post from your printed stock</span>`}<span style="overflow-wrap:anywhere">${o.emails ?? ""}</span><span>${o.buyer_phone}</span></div><p class="muted"><code style="overflow-wrap:anywhere">${o.id}</code></p></div>`)}</div>` : html`<div class="card empty"><h3>No orders here</h3></div>`}
     <div class="actions">${pageNo > 1 ? html`<a class="btn btn-line" href="/admin/orders?page=${pageNo - 1}">Newer</a>` : ""}${more ? html`<a class="btn btn-line" href="/admin/orders?page=${pageNo + 1}">Older</a>` : ""}</div>`);
 
+// ---------------------------------------------------------------- customers
+
+const who = (c: Customer) => c.name || c.email || c.phone || "Website buyer";
+const FILTER_LABEL: Record<CustomerFilter, string> = { all: "All", stickers: "Has a sticker", free: "In free period", unpaid: "Free period ended, not paid", none: "No sticker set up" };
+
+export const customersPage = (
+  p: Page,
+  list: Customer[],
+  counts: Record<"total" | "month" | "active" | "unpaid", number>,
+  o: { q: string; filter: CustomerFilter; pageNo: number; more: boolean }
+) => {
+  const link = (filter: string, pageNo = 1) => `/admin/customers?${new URLSearchParams({ ...(o.q ? { q: o.q } : {}), ...(filter !== "all" ? { show: filter } : {}), ...(pageNo > 1 ? { page: String(pageNo) } : {}) })}`;
+  return page(p, "Customers", "customers", html`<h1>Customers</h1>
+    <section class="stats four"><div class="stat"><b>${counts.total}</b><span>Customers</span></div><div class="stat"><b>${counts.month}</b><span>New this month</span></div><div class="stat"><b>${counts.active}</b><span>With a working sticker</span></div><div class="stat"><b class="${counts.unpaid ? "owed" : ""}">${counts.unpaid}</b><span>Free period ended, not paid</span></div></section>
+    <form class="search" method="get" action="/admin/customers">${o.filter !== "all" ? html`<input type="hidden" name="show" value="${o.filter}" />` : ""}<input type="search" name="q" value="${o.q}" maxlength="80" aria-label="Search customers" placeholder="Name, email, phone or vehicle" /><button class="btn btn-main" type="submit">Find</button></form>
+    <div class="chips">${Object.entries(FILTER_LABEL).map(([id, label]) => html`<a class="btn ${id === o.filter ? "btn-main" : "btn-line"}" href="${link(id)}">${label}</a>`)}</div>
+    ${list.length ? html`<div class="rows">${list.map((c) => html`<a class="row" href="/admin/customers/${c.key}">
+      <div class="split"><div style="overflow-wrap:anywhere"><b>${who(c)}</b><p class="muted">${[c.name ? c.email : "", c.name || c.email ? c.phone : ""].filter(Boolean).join(" · ")}</p></div>${c.unpaid ? html`<span class="pill wait">Not paid</span>` : c.on_free ? html`<span class="pill on">Free period</span>` : ""}</div>
+      <div class="nums"><span><b>${c.stickers}</b> sticker${c.stickers === 1 ? "" : "s"}</span><span><b>${rupees(c.paid)}</b> paid online</span><span>${c.user_id ? "Joined" : "Ordered"} ${date(c.since)}</span>${c.user_id ? "" : html`<span>Never signed in</span>`}</div></a>`)}</div>`
+      : html`<div class="card empty"><h3>${o.q || o.filter !== "all" ? "Nobody matches" : "No customers yet"}</h3><p class="muted">${o.q ? "Try part of the name, email, phone or vehicle number." : "People appear here when they sign in, activate a sticker or order on the website."}</p></div>`}
+    <div class="actions">${o.pageNo > 1 ? html`<a class="btn btn-line" href="${link(o.filter, o.pageNo - 1)}">Newer</a>` : ""}${o.more ? html`<a class="btn btn-line" href="${link(o.filter, o.pageNo + 1)}">Older</a>` : ""}</div>`);
+};
+
+const stickerState = (t: CustomerTag): [string, string] =>
+  t.blocked_at ? ["wait", "Turned off by us"]
+    : t.status === "unactivated" ? ["wait", "Not set up"]
+    : t.status === "disabled" ? ["off", "Turned off by owner"]
+    : freeState(t) === "ended" ? ["wait", "Paused, not paid"]
+    : ["on", "Active"];
+
+const freeLine = (t: CustomerTag) => {
+  const price = rupees(t.keep_price ?? 0);
+  switch (freeState(t)) {
+    case "free": return `Free until ${lastFreeDay(t.free_until!)}, then ${price}`;
+    case "extra": return `Ended ${lastFreeDay(t.free_until!)}. Pauses after ${lastExtraDay(t.free_until!)} unless ${price} is paid`;
+    case "ended": return `Ended ${lastFreeDay(t.free_until!)}. ${price} not paid`;
+    case "paid": return t.kept_amount ? `Paid ${rupees(t.kept_amount)} on ${date(t.paid_at!)}` : "Paid";
+    default: return "";
+  }
+};
+
+export const customerPage = (p: Page, c: Customer, tags: CustomerTag[], orders: AdminOrder[]) => {
+  const wa = whatsappDigits(c.phone);
+  return page(p, who(c), "customers", html`
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="/admin/customers">← Customers</a></nav>
+    <div style="overflow-wrap:anywhere"><h1>${who(c)}</h1><p class="muted" style="margin-top:6px">${c.user_id ? `Joined ${date(c.since)}` : `First order ${date(c.since)}. Has never signed in.`}</p></div>
+    <section class="stats"><div class="stat"><b>${c.stickers}</b><span>Stickers</span></div><div class="stat"><b>${c.active}</b><span>Working</span></div><div class="stat"><b>${rupees(c.paid)}</b><span>Paid online</span></div></section>
+    <div class="two"><div class="stack">
+      <section class="stack"><h2>Stickers</h2>${tags.length ? html`<div class="rows">${tags.map((t) => {
+        const [tone, label] = stickerState(t);
+        const shown = [t.show_call && t.phone ? "Call" : "", t.whatsapp_enabled ? "WhatsApp" : "", t.show_email && t.email ? "Email" : "", t.emergency_enabled ? "Emergency contact" : ""].filter(Boolean);
+        return html`<div class="row"><div class="split"><span class="plate">${t.vehicle_no || "No number"}</span><span class="pill ${tone}">${label}</span></div>
+          <div class="list">
+            <div><span class="muted">Sticker</span><a href="/admin/stickers?q=${t.id}"><code>${t.id}</code></a></div>
+            <div><span class="muted">Came from</span>${t.batch_id ? html`<a href="/admin/batches/${t.batch_id}" style="text-align:right"><b>${t.batch_name}</b></a>` : html`<b>Website order</b>`}</div>
+            ${t.activated_at ? html`<div><span class="muted">Activated</span><b>${date(t.activated_at)}</b></div>` : ""}
+            ${freeLine(t) ? html`<div><span class="muted">Free period</span><b style="text-align:right">${freeLine(t)}</b></div>` : ""}
+            ${t.display_name ? html`<div><span class="muted">Name on scan page</span><b style="text-align:right">${t.display_name}</b></div>` : ""}
+            ${t.phone ? html`<div><span class="muted">Phone</span><b>${t.phone}</b></div>` : ""}
+            <div><span class="muted">Buttons on</span><b style="text-align:right">${shown.join(", ") || "None"}</b></div>
+            <div><span class="muted">Scans, last 30 days</span><b>${t.scans_30}</b></div>
+            <div><span class="muted">Last scan</span><b style="text-align:right">${t.last_scan ? dateTime(t.last_scan) : "Never"}</b></div>
+            ${t.payment_id ? html`<div><span class="muted">Payment ID</span><code style="overflow-wrap:anywhere">${t.payment_id}</code></div>` : ""}
+          </div></div>`;
+      })}</div>` : html`<div class="card empty"><p class="muted">No sticker set up yet.</p></div>`}</section>
+      ${orders.length ? html`<section class="stack"><h2>Website orders</h2><div class="rows">${orders.map((o) => html`<div class="row"><div class="split"><div><b>${o.quantity} × ${o.delivery === "physical" ? "printed" : "download"}</b><p class="muted">${dateTime(o.created_at)}</p></div><b>${rupees(o.amount)}</b></div>
+        <div class="nums">${o.total ? html`<span><b>${o.set_up}</b> of ${o.total} activated</span>` : html`<span>Post from your printed stock</span>`}</div><p class="muted" style="overflow-wrap:anywhere"><code>${o.id}</code> · <code>${o.payment_id}</code></p></div>`)}</div></section>` : ""}
+    </div>
+    <aside class="stack first-on-phone"><section class="card stack"><h2>Contact</h2>
+      <div class="list" style="overflow-wrap:anywhere"><div><span class="muted">Email</span><b style="text-align:right;min-width:0">${c.email || "Not given"}</b></div><div><span class="muted">Phone</span><b>${c.phone || "Not given"}</b></div></div>
+      <div class="actions">${c.phone ? html`<a class="btn btn-line" href="tel:${c.phone}">Call</a>` : ""}${c.phone.startsWith("+") ? html`<a class="btn btn-wa" href="https://wa.me/${wa}" target="_blank" rel="noopener">WhatsApp</a>` : ""}${c.email ? html`<a class="btn btn-line" href="mailto:${c.email}">Email</a>` : ""}</div>
+      <p class="muted">Use these to help with their order or sticker, not for promotions they didn't ask for.</p></section></aside></div>`);
+};
+
 // ---------------------------------------------------------------- stickers
 
 const mask = (phone: string) => (phone ? `••••••${phone.slice(-4)}` : "Not added");
@@ -232,7 +308,7 @@ export const stickersPage = (p: Page, q: string, found: AdminTag[], tagOrigin: s
     <form class="search" method="get" action="/admin/stickers"><input type="search" name="q" value="${q}" maxlength="80" aria-label="Sticker ID or vehicle number" placeholder="Sticker ID or vehicle number" /><button class="btn btn-main" type="submit">Find</button></form>
     ${q && !found.length ? html`<div class="card empty"><h3>No sticker found</h3><p class="muted">Check the ID (the 8 characters at the end of the QR link) or type the full vehicle number.</p></div>` : ""}
     ${found.map((t) => html`<section class="card stack"><div class="split"><h2><code>${t.id}</code></h2>${t.blocked_at ? html`<span class="pill wait">Turned off by us</span>` : t.status === "active" ? html`<span class="pill on">Active</span>` : t.status === "disabled" ? html`<span class="pill off">Turned off by owner</span>` : html`<span class="pill wait">Not activated</span>`}</div>
-      <div class="list"><div><span class="muted">Came from</span>${t.batch_id ? html`<a href="/admin/batches/${t.batch_id}"><b>Batch</b></a>` : html`<b>Website order</b>`}</div><div><span class="muted">Vehicle</span><b>${t.vehicle_no || "Not added"}</b></div><div><span class="muted">Phone</span><b>${mask(t.phone)}</b></div><div><span class="muted">Activated</span><b>${t.activated_at ? date(t.activated_at) : "No"}</b></div>${freeState(t) === "none" ? "" : html`<div><span class="muted">Free period</span><b>${freeState(t) === "paid" ? "Paid, no end date" : `${freeState(t) === "free" ? "Until" : "Ended"} ${lastFreeDay(t.free_until!)}`}</b></div>`}</div>
+      <div class="list"><div><span class="muted">Came from</span>${t.batch_id ? html`<a href="/admin/batches/${t.batch_id}"><b>Batch</b></a>` : html`<b>Website order</b>`}</div>${p.access.team && t.owner_id ? html`<div><span class="muted">Customer</span><a href="/admin/customers/${t.owner_id}"><b>See details</b></a></div>` : ""}<div><span class="muted">Vehicle</span><b>${t.vehicle_no || "Not added"}</b></div><div><span class="muted">Phone</span><b>${mask(t.phone)}</b></div><div><span class="muted">Activated</span><b>${t.activated_at ? date(t.activated_at) : "No"}</b></div>${freeState(t) === "none" ? "" : html`<div><span class="muted">Free period</span><b>${freeState(t) === "paid" ? "Paid, no end date" : `${freeState(t) === "free" ? "Until" : "Ended"} ${lastFreeDay(t.free_until!)}`}</b></div>`}</div>
       <div class="actions"><a class="btn btn-line" href="${tagOrigin}/${t.id}" target="_blank" rel="noopener">See scan page</a>
       ${p.access.stickers ? html`<form method="post" action="/admin/stickers/${t.id}/block"><input type="hidden" name="block" value="${t.blocked_at ? "0" : "1"}" /><button class="btn ${t.blocked_at ? "btn-main" : "btn-danger"}" type="submit">${t.blocked_at ? "Turn back on" : "Turn off"}</button></form>` : ""}</div></section>`)}</div>`);
 
