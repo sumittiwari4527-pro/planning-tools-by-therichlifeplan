@@ -36,6 +36,8 @@ export const makeDb = () => {
 export const startApp = async () => {
   const db = makeDb();
   const orders = {};
+  const emails = [];
+  const mail = { down: false };
   const payments = {};
   let n = 0;
   const razorpay = http.createServer((req, res) => {
@@ -44,6 +46,13 @@ export const startApp = async () => {
     req.on("end", () => {
       const [, kind, id, sub] = req.url.split("/");
       const send = (code, value) => res.writeHead(code, { "Content-Type": "application/json" }).end(JSON.stringify(value));
+      if (kind === "emails") {
+        if (mail.down) return send(500, { message: "down" });
+        // Like Resend: the same key within a day doesn't send again.
+        const key = req.headers["idempotency-key"];
+        if (!emails.some((e) => e.key === key)) emails.push({ key, ...JSON.parse(body) });
+        return send(200, { id: "email" });
+      }
       if (kind === "orders" && req.method === "POST") {
         const order = { id: `order_T${++n}`, ...JSON.parse(body) };
         orders[order.id] = order;
@@ -60,10 +69,11 @@ export const startApp = async () => {
     SITE_ORIGIN: "http://localhost:5173", TAG_ORIGIN: BASE, ACCOUNT_ORIGIN: BASE, GOOGLE_CLIENT_ID: "x", GOOGLE_CLIENT_SECRET: "x",
     RAZORPAY_KEY_ID: "rzp_test", RAZORPAY_KEY_SECRET: KEY_SECRET, RAZORPAY_WEBHOOK_SECRET: WEBHOOK_SECRET, RAZORPAY_API_BASE: `http://127.0.0.1:${PAY_PORT}`,
     TAG_LINK_SECRET: "test-link-secret", ALLOW_DEV_LOGIN: "true", OWNER_EMAIL: "owner@example.com",
+    RESEND_API_KEY: "test", RESEND_API_BASE: `http://127.0.0.1:${PAY_PORT}`, REMINDER_FROM: "Test <a@example.com>", REMINDER_REPLY_TO: "help@example.com",
   };
   const envFile = join(db.dir, "test.vars");
   writeFileSync(envFile, Object.entries(vars).map(([k, v]) => `${k}=${v}`).join("\n"));
-  const worker = spawn("npx", ["wrangler", "dev", "--env", "local", "--port", String(PORT), "--persist-to", db.dir, "--env-file", envFile], {
+  const worker = spawn("npx", ["wrangler", "dev", "--env", "local", "--test-scheduled", "--port", String(PORT), "--persist-to", db.dir, "--env-file", envFile], {
     cwd: root, detached: true, stdio: "ignore", env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" },
   });
   const until = Date.now() + 60_000;
@@ -98,7 +108,9 @@ export const startApp = async () => {
     return { razorpay_order_id: orderId, razorpay_payment_id: id, razorpay_signature: hmac(KEY_SECRET, `${orderId}|${id}`) };
   };
   return {
-    db, orders, person, pay,
+    db, orders, person, pay, emails, mail,
+    /** Runs the hourly job now. */
+    hourly: () => fetch(`${BASE}/__scheduled?cron=7+*+*+*+*`).then((r) => r.text()),
     order(amount, currency, notes) {
       const id = `order_T${++n}`;
       orders[id] = { id, amount, currency, notes: { product: "smart-tag-order", deliveryType: "digital", quantity: "1", theme: "lime", email: "buyer@example.com", phone: "+919811111111", ...notes } };

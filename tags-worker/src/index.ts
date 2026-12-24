@@ -21,6 +21,7 @@ import type { Env } from "./env";
 import { CHANNELS, consentWording } from "./consent";
 import { canPay, freeState, freeUntil } from "./free-period";
 import { geo } from "./geo";
+import { sendReminders } from "./reminders";
 import { countryName, ELSEWHERE, emergencyNumber, isCountry, marketFor, PRODUCT_IDS } from "./markets";
 import { checkPaymentSignature, createKeepOrder, findKeepPayment, loadPaidTagOrder, NotATagOrder, NotFoundAtRazorpay, verifyTagOrderPayment, type VerifiedTagOrder } from "./razorpay";
 import {
@@ -840,4 +841,11 @@ app.onError((err, c) => {
   return c.html(messagePage(c, "Something went wrong", "Please try again in a moment."), 500);
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  /** Hourly, see "triggers" in wrangler.jsonc. */
+  async scheduled(_event: unknown, env: Env["Bindings"]) {
+    const result = await sendReminders(env);
+    if (result.sent || result.failed) console.log("Reminders", result);
+  },
+};

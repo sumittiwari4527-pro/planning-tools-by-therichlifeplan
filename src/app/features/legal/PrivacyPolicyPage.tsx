@@ -93,6 +93,7 @@ export function PrivacyPolicyPage() {
               <li><strong>FormSubmit</strong> for transmitting contact and order-notification form submissions to our support email;</li>
               <li><strong>Google</strong> for signing in to your account. We use your Google name and email only to identify you and keep your stickers in your account;</li>
               <li><strong>Cloudflare</strong> for hosting the sticker pages, accounts, and their database;</li>
+              <li><strong>Resend</strong> for sending emails about your stickers, such as a reminder before a free period ends;</li>
               <li><strong>Meta</strong> (Facebook and Instagram) for measuring and improving our advertising through the Meta Pixel. Meta may link this information to your Meta account and use it under its own privacy policy;</li>
               <li>website hosting, content delivery, security, email, analytics, or other infrastructure providers we may use from time to time.</li>
             </ul>

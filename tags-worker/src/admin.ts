@@ -15,6 +15,7 @@ import { countryName, CURRENCIES, canSell, DEFAULT_MARKETS, ELSEWHERE, isCountry
 import { createDb, type User } from "./db";
 import type { Bindings, Env } from "./env";
 import { money as showMoney, rupees } from "./free-period";
+import { remindersReady } from "./reminders";
 import { cleanEmail, cleanPhone, cleanText, TAG_ID_PATTERN, unsubscribeToken } from "./util";
 
 type AdminEnv = Env & { Variables: { user: User; access: Access } };
@@ -139,8 +140,8 @@ const readBatch = (f: BatchForm, money: boolean, channel: string) => {
 // ---------------------------------------------------------------- overview
 
 admin.get("/", async (c) => {
-  const [totals, batches] = await Promise.all([adb(c).totals(monthStart()), adb(c).listBatches()]);
-  return c.html(adminHomePage(view(c), totals, batches));
+  const [totals, batches, reminders] = await Promise.all([adb(c).totals(monthStart()), adb(c).listBatches(), adb(c).reminderHealth()]);
+  return c.html(adminHomePage(view(c), totals, batches, { ...reminders, ready: remindersReady(c.env) }));
 });
 
 // ---------------------------------------------------------------- batches
