@@ -1,5 +1,6 @@
 // Database queries for the admin dashboard. Kept apart from db.ts so customer pages never depend on them.
 import type { Tag } from "./db";
+import { EXTRA_DAYS } from "./free-period";
 import { now, randomId } from "./util";
 
 export const CHANNELS = ["amazon", "shop", "society", "free", "website", "other"] as const;
@@ -35,6 +36,23 @@ export type Payment = { id: number; batch_id: string; amount: number; note: stri
 export type Staff = { email: string; role: "admin" | "manager"; can_create: number; can_money: number; can_stickers: number; added_by: string; created_at: number };
 export type AdminOrder = { id: string; payment_id: string; delivery: string; theme: string; quantity: number; amount: number; buyer_phone: string; created_at: number; emails: string | null; set_up: number; total: number };
 export type AdminTag = Tag & { blocked_at: number | null };
+export type Customer = {
+  /** Account ID, or an order ID for a buyer who has never signed in. */
+  key: string;
+  user_id: string | null;
+  name: string;
+  email: string;
+  since: number;
+  phone: string;
+  stickers: number;
+  active: number;
+  on_free: number;
+  unpaid: number;
+  paid: number;
+};
+export type CustomerTag = AdminTag & { batch_name: string | null; last_scan: number | null; scans_30: number; kept_amount: number | null; payment_id: string | null };
+export const CUSTOMER_FILTERS = { all: "1", stickers: "stickers > 0", free: "on_free > 0", unpaid: "unpaid > 0", none: "stickers = 0" } as const;
+export type CustomerFilter = keyof typeof CUSTOMER_FILTERS;
 
 // An owner or a setup date means someone activated it, even if it was handed on and is waiting for the new owner.
 const ACTIVATED = "(tags.owner_id IS NOT NULL OR tags.activated_at IS NOT NULL)";
@@ -55,6 +73,30 @@ const BATCH_SELECT = `SELECT batches.*,
   (SELECT COUNT(*) FROM tags WHERE tags.batch_id = batches.id AND paid_at IS NOT NULL) AS kept,
   (SELECT COALESCE(SUM(p.amount), 0) FROM tag_payments p JOIN tags t ON t.id = p.tag_id WHERE t.batch_id = batches.id AND p.paid_at IS NOT NULL) AS kept_amount
   FROM batches`;
+
+// Everyone with an account, plus website buyers who have never signed in (matched by order email).
+const MY_ORDERS = "(o.id = p.key OR o.id IN (SELECT order_id FROM order_emails WHERE email = p.email))";
+const MY_TAGS = `(t.owner_id = p.user_id OR (t.owner_id IS NULL AND t.status != 'unactivated' AND t.order_id IN (SELECT o.id FROM orders o WHERE ${MY_ORDERS})))`;
+const CUSTOMERS = `WITH people AS (
+    SELECT id AS key, id AS user_id, COALESCE(name, '') AS name, email, created_at AS since FROM users
+    UNION ALL
+    SELECT MIN(id), NULL, '', email, MIN(created_at) FROM (
+      SELECT o.id, o.created_at, COALESCE((SELECT MIN(email) FROM order_emails WHERE order_id = o.id), '') AS email FROM orders o
+      WHERE NOT EXISTS (SELECT 1 FROM order_emails e JOIN users u ON u.email = e.email WHERE e.order_id = o.id)
+    ) GROUP BY CASE WHEN email = '' THEN id ELSE email END
+  ), customers AS (
+    SELECT p.*,
+      COALESCE((SELECT phone FROM tags t WHERE ${MY_TAGS} AND phone != '' ORDER BY t.updated_at DESC LIMIT 1),
+               (SELECT buyer_phone FROM orders o WHERE ${MY_ORDERS} AND buyer_phone != '' ORDER BY o.created_at DESC LIMIT 1), '') AS phone,
+      (SELECT COUNT(*) FROM tags t WHERE ${MY_TAGS}) AS stickers,
+      (SELECT COUNT(*) FROM tags t WHERE ${MY_TAGS} AND t.status = 'active' AND t.blocked_at IS NULL
+        AND (t.paid_at IS NOT NULL OR t.free_until IS NULL OR t.free_until + ${EXTRA_DAYS * 86_400_000} > unixepoch() * 1000)) AS active,
+      (SELECT COUNT(*) FROM tags t WHERE ${MY_TAGS} AND t.paid_at IS NULL AND t.free_until > unixepoch() * 1000) AS on_free,
+      (SELECT COUNT(*) FROM tags t WHERE ${MY_TAGS} AND t.paid_at IS NULL AND t.free_until <= unixepoch() * 1000) AS unpaid,
+      (SELECT COALESCE(SUM(amount), 0) FROM orders o WHERE ${MY_ORDERS})
+        + (SELECT COALESCE(SUM(k.amount), 0) FROM tag_payments k JOIN tags t ON t.id = k.tag_id WHERE k.paid_at IS NOT NULL AND ${MY_TAGS}) AS paid
+    FROM people p
+  )`;
 
 export const createAdminDb = (db: D1Database) => ({
   // ---------- team ----------
@@ -120,6 +162,63 @@ export const createAdminDb = (db: D1Database) => ({
       .bind(limit, offset)
       .all<AdminOrder>();
     return results;
+  },
+
+  // ---------- customers ----------
+  /** q matches name, email, phone, vehicle number or sticker ID. */
+  async listCustomers(q: string, filter: CustomerFilter, limit: number, offset: number) {
+    const text = q.toLowerCase();
+    const compact = q.replace(/[\s-]/g, "").toLowerCase();
+    const digits = /^[+\d\s()-]{4,}$/.test(q) ? q.replace(/\D/g, "") : "";
+    const { results } = await db
+      .prepare(
+        `${CUSTOMERS} SELECT * FROM customers p WHERE ${CUSTOMER_FILTERS[filter]} AND (?1 = ''
+           OR INSTR(LOWER(name), ?1) OR INSTR(LOWER(email), ?1)
+           OR (?3 != '' AND (INSTR(phone, ?3)
+             OR EXISTS (SELECT 1 FROM orders o WHERE ${MY_ORDERS} AND INSTR(o.buyer_phone, ?3))
+             OR EXISTS (SELECT 1 FROM tags t WHERE ${MY_TAGS} AND (INSTR(t.phone, ?3) OR INSTR(t.whatsapp_phone, ?3)))))
+           OR EXISTS (SELECT 1 FROM tags t WHERE ${MY_TAGS} AND (t.id = ?2
+             OR (t.vehicle_no != '' AND INSTR(LOWER(REPLACE(REPLACE(t.vehicle_no, ' ', ''), '-', '')), ?2)))))
+         ORDER BY since DESC, key LIMIT ?4 OFFSET ?5`
+      )
+      .bind(text, compact, digits, limit, offset)
+      .all<Customer>();
+    return results;
+  },
+  async customerCounts(monthStart: number) {
+    return (await db
+      .prepare(
+        `${CUSTOMERS} SELECT COUNT(*) AS total, COALESCE(SUM(since >= ?), 0) AS month, COALESCE(SUM(active > 0), 0) AS active, COALESCE(SUM(unpaid > 0), 0) AS unpaid FROM customers`
+      )
+      .bind(monthStart)
+      .first<Record<"total" | "month" | "active" | "unpaid", number>>())!;
+  },
+  async getCustomer(key: string) {
+    return db.prepare(`${CUSTOMERS} SELECT * FROM customers WHERE key = ?`).bind(key).first<Customer>();
+  },
+  async customerDetails(c: Customer) {
+    const person = "WITH p AS (SELECT ?1 AS key, ?2 AS user_id, ?3 AS email)";
+    const [tags, orders] = await db.batch([
+      db
+        .prepare(
+          `${person} SELECT t.*, b.name AS batch_name, k.amount AS kept_amount, k.payment_id,
+             (SELECT MAX(created_at) FROM scans WHERE tag_id = t.id AND action = 'view') AS last_scan,
+             (SELECT COUNT(*) FROM scans WHERE tag_id = t.id AND action = 'view' AND created_at >= ?4) AS scans_30
+           FROM p JOIN tags t ON ${MY_TAGS} LEFT JOIN batches b ON b.id = t.batch_id
+             LEFT JOIN tag_payments k ON k.tag_id = t.id AND k.paid_at IS NOT NULL
+           ORDER BY t.activated_at DESC LIMIT 200`
+        )
+        .bind(c.key, c.user_id, c.email, now() - 30 * 86_400_000),
+      db
+        .prepare(
+          `${person} SELECT o.*, (SELECT GROUP_CONCAT(email, ', ') FROM order_emails WHERE order_id = o.id) AS emails,
+             (SELECT COUNT(*) FROM tags WHERE tags.order_id = o.id) AS total,
+             (SELECT COUNT(*) FROM tags WHERE tags.order_id = o.id AND ${ACTIVATED}) AS set_up
+           FROM p JOIN orders o ON ${MY_ORDERS} ORDER BY o.created_at DESC LIMIT 200`
+        )
+        .bind(c.key, c.user_id, c.email),
+    ]);
+    return { tags: tags.results as CustomerTag[], orders: orders.results as AdminOrder[] };
   },
 
   // ---------- batches ----------
