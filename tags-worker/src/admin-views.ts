@@ -285,6 +285,9 @@ export const newPartnerPage = (p: Page, v: BatchForm = {}) =>
   page(p, "Add partner", "partners", html`<div class="stack narrow"><nav class="crumbs" aria-label="Breadcrumb"><a href="/admin/partners">← Partners</a></nav><h1>Add partner</h1>
     <form class="card stack" method="post" action="/admin/partners">${partnerFields(v)}<button class="btn btn-main btn-big" type="submit">Add partner</button></form></div>`);
 
+/** One number box with ₹ or % next to it. */
+const shareField = (label: string, name: "keeps" | "commission", v: BatchForm, help?: string) => html`<label class="field">${label}<span style="display:flex;gap:8px"><input type="number" name="${name}" min="0" max="100000" step="0.01" inputmode="decimal" value="${v[name] ?? ""}" style="min-width:0" /><select name="${name}_unit" aria-label="${label}: rupees or percent" style="width:72px;flex:none;padding-left:12px;padding-right:6px"><option value="amount">₹</option><option value="percent" ${v[`${name}_unit`] === "percent" ? "selected" : ""}>%</option></select></span>${help ? html`<small>${help}</small>` : ""}</label>`;
+
 export const givePage = (p: Page, partners: Partner[], ready: NumberRange[], v: BatchForm) =>
   page(p, "Give stickers", "partners", html`<div class="stack narrow"><nav class="crumbs" aria-label="Breadcrumb"><a href="/admin/partners">← Partners</a></nav><h1>Give stickers</h1>
     ${!partners.length || !ready.length
@@ -295,8 +298,8 @@ export const givePage = (p: Page, partners: Partner[], ready: NumberRange[], v: 
         ${rangeFields(v)}<p class="muted">Ready to give: ${readyText(ready)}</p></fieldset>
       <fieldset class="card"><legend>Deal</legend>
         ${[["now", "Paid now", "They pay you for all of them today."], ["later", "Pay later", "They owe you when a customer activates one."], ["free", "Free for customers", "Customers pay online later if they want to keep it."]].map(([id, label, text]) => html`<label class="check"><input type="radio" name="deal" value="${id}" required ${v.deal === id ? "checked" : ""} /><span><b>${label}</b><br /><span class="muted">${text}</span></span></label>`)}
-        <div class="stack" id="sale"><div class="fields" style="grid-template-columns:1fr 1fr"><label class="field">Customer pays (₹)<input type="number" name="customer_price" min="0.01" max="100000" step="0.01" inputmode="decimal" value="${v.customer_price ?? ""}" /></label><label class="field">Partner keeps (₹)<input type="number" name="keeps" min="0" max="100000" step="0.01" inputmode="decimal" value="${v.keeps ?? ""}" /></label></div><p class="muted" id="sum" aria-live="polite">Both are for one sticker. You get the rest.</p></div>
-        <div class="stack" id="free"><div class="fields pair">${freeFields(v)}${commissionField(v)}</div></div>
+        <div class="stack" id="sale"><div class="fields" style="grid-template-columns:1fr 1fr"><label class="field">Customer pays (₹)<input type="number" name="customer_price" min="0.01" max="100000" step="0.01" inputmode="decimal" value="${v.customer_price ?? ""}" /></label>${shareField("Partner keeps", "keeps", v)}</div><p class="muted" id="sum" aria-live="polite">Both are for one sticker. You get the rest.</p></div>
+        <div class="stack" id="free"><div class="fields pair">${freeFields(v)}${shareField("Commission per sticker (optional)", "commission", v, "Earned only when a customer pays to keep the sticker.")}</div><p class="muted" id="earns" aria-live="polite"></p></div>
         <label class="field">Note (optional)<input type="text" name="note" maxlength="300" value="${v.note ?? ""}" /></label></fieldset>
       <button class="btn btn-main btn-big" type="submit">Give stickers</button>
       </form>
@@ -311,8 +314,17 @@ export const givePage = (p: Page, partners: Partner[], ready: NumberRange[], v: 
             q("customer_price").required = sale; q("free_months").required = deal === "free";
             var a = parseInt(q("from").value, 10), b = q("to").value ? parseInt(q("to").value, 10) : a, n = b >= a ? b - a + 1 : 0;
             f.querySelector("button[type=submit]").textContent = n ? "Give " + n + " sticker" + (n === 1 ? "" : "s") : "Give stickers";
-            var mine = Number(q("customer_price").value) - Number(q("keeps").value);
-            document.getElementById("sum").textContent = q("customer_price").value && mine > 0 ? "You get " + money(mine) + " for each one" + (n && deal === "now" ? ". Collect " + money(mine * n) + " now." : " sold.") : "Both are for one sticker. You get the rest.";
+            // Same rounding as the server: a percentage becomes whole rupees.
+            function part(name, price) {
+              var v = Number(q(name).value), pct = q(name + "_unit").value === "percent";
+              q(name).max = pct ? 100 : 100000;
+              return pct ? Math.round((Math.round(price * 100) * Math.round(v * 100)) / 1000000) : v;
+            }
+            var price = Number(q("customer_price").value), keeps = part("keeps", price), mine = price - keeps;
+            var rupee = q("keep_currency").value === "INR", keep = Number(q("keep_price").value), earns = part("commission", keep);
+            var pctOnly = q("commission_unit").value === "percent";
+            document.getElementById("earns").textContent = !q("commission").value ? "" : pctOnly && !rupee ? "A percentage works only when the customer pays in ₹. Type the commission in ₹ instead." : earns && (keep || !pctOnly) ? "Partner earns " + money(earns) + " for each customer who pays." : "";
+            document.getElementById("sum").textContent = price && mine > 0 && q("keeps").value ? "Partner keeps " + money(keeps) + ", you get " + money(mine) + " for each one" + (n && deal === "now" ? ". Collect " + money(mine * n) + " now." : " sold.") : "Both are for one sticker. You get the rest.";
           }
           f.addEventListener("input", show); f.addEventListener("change", show); show();
         })();

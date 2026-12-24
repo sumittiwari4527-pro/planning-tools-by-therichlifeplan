@@ -409,3 +409,28 @@ test("partner accounts: money both ways, one balance, and each partner sees only
   assert.equal((await other.get("/partner")).status, 404);
   assert.match(await app.scan(stickers[0]), /Call owner/, "customers keep their stickers");
 });
+
+test("a partner's share can be typed as a percentage, and is saved as whole rupees", async () => {
+  const { id: stock } = await batch({ channel: "stock", quantity: "10" });
+  const first = app.db.query(`SELECT MIN(serial) AS n FROM tags WHERE print_batch = '${stock}'`)[0].n;
+  const partner = (await owner.post("/admin/partners", { name: "Percent Shop", kind: "shop" })).to.match(/p_\w+/)[0];
+  const give = (i, deal) => owner.post("/admin/partners/give", { partner, from: String(first + i), deal: "later", ...deal });
+  const lot = () => app.db.query("SELECT customer_price AS price, my_price AS mine, commission AS c FROM batches ORDER BY created_at DESC, rowid DESC LIMIT 1")[0];
+  const pct = { keeps_unit: "percent" };
+  assert.equal((await give(0, { customer_price: "299", keeps: "20", ...pct })).status, 302);
+  assert.deepEqual(lot(), { price: 29900, mine: 23900, c: 0 }); // 59.80 → ₹60
+  assert.equal((await give(1, { customer_price: "399", keeps: "17.5", ...pct })).status, 302);
+  assert.deepEqual(lot(), { price: 39900, mine: 32900, c: 0 }); // 69.83 → ₹70
+  assert.equal((await give(2, { customer_price: "299", keeps: "50", keeps_unit: "amount" })).status, 302);
+  assert.deepEqual(lot(), { price: 29900, mine: 24900, c: 0 });
+  const free = { deal: "free", free_months: "2", keep_price: "399", commission: "10", commission_unit: "percent" };
+  assert.equal((await give(3, free)).status, 302);
+  assert.equal(lot().c, 4000); // 39.90 → ₹40
+  const bad = async (deal, why) => { const r = await give(5, deal); assert.equal(r.status, 400); assert.match(r.text, why); };
+  await bad({ customer_price: "299", keeps: "101", ...pct }, /what the partner keeps/);
+  await bad({ customer_price: "299", keeps: "100", ...pct }, /whole price/);
+  await bad({ customer_price: "2", keeps: "10", ...pct }, /less than ₹1/);
+  await bad({ ...free, commission: "150" }, /percentage up to 100/);
+  await bad({ ...free, keep_price: "4.99", keep_currency: "USD" }, /only when the customer pays in ₹/);
+  await bad({ ...free, free_months: "0", keep_price: "" }, /free period that ends/);
+});
