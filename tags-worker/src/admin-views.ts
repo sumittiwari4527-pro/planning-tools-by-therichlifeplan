@@ -3,7 +3,9 @@ import { flashBox, shell } from "./account-views";
 import { saleRule, type AdminOrder, type AdminTag, type BatchStats, type Customer, type CustomerFilter, type CustomerTag, type KeepPayment, type Payment, type Staff } from "./admin-db";
 import type { User } from "./db";
 import { whatsappDigits } from "./util";
-import { freeState, lastExtraDay, lastFreeDay, monthsText, rupees } from "./free-period";
+import type { Consent } from "./consent";
+import { freeState, lastExtraDay, lastFreeDay, money as cash, monthsText, rupees } from "./free-period";
+import { allCountries, canSell, countryName, CURRENCIES, ELSEWHERE, EUROPE, PRODUCT_IDS, PRODUCTS, type Market } from "./markets";
 
 export type Access = { role: "owner" | "admin" | "manager"; create: boolean; money: boolean; stickers: boolean; team: boolean };
 export type Page = { user: User; access: Access; siteOrigin: string; flash?: { kind: "ok" | "err"; text: string } };
@@ -24,6 +26,8 @@ const RULE_TEXT = {
 };
 const THEMES = [["lime", "Lime"], ["white", "White"], ["green", "Green"], ["bike", "Bike"]];
 
+/** "$4.99 (₹415)" for foreign orders, "₹99" for the rest. */
+const paidText = (o: { amount: number; currency: string; amount_inr: number | null }) => cash(o.amount, o.currency) + (o.currency === "INR" ? "" : o.amount_inr ? ` (${rupees(o.amount_inr)})` : " (₹ value unknown)");
 const plain = (paise: number) => (paise ? String(paise / 100) : "");
 const date = (ms: number) => new Date(ms).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" });
 const dateTime = (ms: number) => new Date(ms).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
@@ -49,6 +53,7 @@ const page = (p: Page, title: string, active: string, body: unknown) => {
     ["customers", "/admin/customers", "Customers", p.access.team],
     ["orders", "/admin/orders", "Website orders", p.access.money],
     ["stickers", "/admin/stickers", "Find a sticker", true],
+    ["countries", "/admin/countries", "Countries", p.access.team],
     ["team", "/admin/team", "Team", p.access.team],
   ];
   return shell(
@@ -137,7 +142,7 @@ const priceFields = (v: BatchForm) => html`
   <label class="field">You get per sticker (₹)<input type="number" name="my_price" min="0" max="100000" step="0.01" inputmode="decimal" value="${v.my_price ?? ""}" placeholder="150" /><small>After the shop's share or Amazon's fees. Used for your sales total.</small></label>`;
 const freeFields = (v: BatchForm) => html`
   <label class="field">How long are they free?<select name="free_months"><option value="">Choose one</option>${[["1", "1 month"], ["2", "2 months"], ["3", "3 months"], ["6", "6 months"], ["12", "12 months"], ["0", "Always free, no end date"]].map(([id, label]) => html`<option value="${id}" ${v.free_months === id ? "selected" : ""}>${label}</option>`)}</select><small>Starts when the customer activates the sticker.</small></label>
-  <label class="field">Price to keep it after that (₹)<input type="number" name="keep_price" min="1" max="100000" step="0.01" inputmode="decimal" value="${v.keep_price ?? ""}" placeholder="99" /><small>Paid once by the customer. They see it before they activate.</small></label>`;
+  <label class="field">Price to keep it after that<span style="display:flex;gap:8px"><select name="keep_currency" aria-label="Currency" style="width:96px;flex:none">${CURRENCIES.map((x) => html`<option ${(v.keep_currency || "INR") === x ? "selected" : ""}>${x}</option>`)}</select><input type="number" name="keep_price" min="1" max="100000" step="0.01" inputmode="decimal" value="${v.keep_price ?? ""}" placeholder="99" /></span><small>Paid once by the customer. They see it before they activate.</small></label>`;
 const whoFields = (v: BatchForm) => html`
   <label class="field">Batch name<input type="text" name="name" maxlength="80" required value="${v.name ?? ""}" placeholder="Sharma Auto, January" /></label>
   <label class="field">Who is it for? (optional)<input type="text" name="contact_name" maxlength="80" value="${v.contact_name ?? ""}" placeholder="Shop, society or person" /></label>
@@ -186,9 +191,9 @@ export const batchPage = (p: Page, b: BatchStats, payments: Payment[], printUrl:
     <section class="stats four"><div class="stat"><b>${b.quantity}</b><span>Stickers</span></div><div class="stat"><b>${b.activated}</b><span>Activated (${pct(b.activated, b.quantity)}%)</span></div><div class="stat"><b>${Math.max(0, unused)}</b><span>Not activated</span></div><div class="stat"><b>${b.blocked}</b><span>Turned off</span></div></section>
     <div class="two"><div class="stack">
       ${b.free_months || b.on_free || b.ended || b.kept ? html`<section class="card stack"><h2>Free period</h2>
-        <p>${b.free_months ? html`New activations: free for <b>${monthsText(b.free_months)}</b>${p.access.money ? html`, then <b>${rupees(b.keep_price)}</b> once` : ""}.` : "New activations have no end date."}</p>
+        <p>${b.free_months ? html`New activations: free for <b>${monthsText(b.free_months)}</b>${p.access.money ? html`, then <b>${cash(b.keep_price, b.keep_currency)}</b> once` : ""}.` : "New activations have no end date."}</p>
         <div class="list"><div><span class="muted">In their free period</span><b>${b.on_free}</b></div><div><span class="muted">Free period ended, not paid</span><b>${b.ended}</b></div><div><span class="muted">Paid to keep it</span><b>${b.kept}</b></div>${p.access.money ? html`<div><span class="muted">Received from them</span><b>${rupees(b.kept_amount)}</b></div>` : ""}</div>
-        ${kept.length ? html`<details class="more"><summary>Payments</summary><div class="rows" style="margin-top:8px">${kept.map((k) => html`<div class="split" style="border-top:1px solid var(--line);padding-top:8px"><div><a href="/admin/stickers?q=${k.tag_id}"><code>${k.tag_id}</code></a><p class="muted" style="overflow-wrap:anywhere">${dateTime(k.paid_at)} · ${k.payment_id}</p></div><b>${rupees(k.amount)}</b></div>`)}</div></details>` : ""}</section>` : ""}
+        ${kept.length ? html`<details class="more"><summary>Payments</summary><div class="rows" style="margin-top:8px">${kept.map((k) => html`<div class="split" style="border-top:1px solid var(--line);padding-top:8px"><div><a href="/admin/stickers?q=${k.tag_id}"><code>${k.tag_id}</code></a><p class="muted" style="overflow-wrap:anywhere">${dateTime(k.paid_at)} · ${k.payment_id}</p></div><b>${cash(k.amount, k.currency)}</b></div>`)}</div></details>` : ""}</section>` : ""}
       ${money ? html`<section class="card stack"><h2>Money</h2>
         <div class="list"><div><span class="muted">Sold</span><b>${b.counted} × ${rupees(b.my_price)}</b></div><div><span class="muted">Sales</span><b>${rupees(b.earned)}</b></div><div><span class="muted">Received</span><b>${rupees(b.received)}</b></div><div><span class="muted">${b.due < 0 ? "Paid extra" : "Still to collect"}</span><b class="${b.due > 0 ? "owed" : ""}">${rupees(Math.abs(b.due))}</b></div></div>
         <p class="muted">${RULE_TEXT[rule]}</p>
@@ -200,7 +205,7 @@ export const batchPage = (p: Page, b: BatchStats, payments: Payment[], printUrl:
       </section>` : ""}
       ${p.access.create ? html`<form class="card stack" method="post" action="/admin/batches/${b.id}"><h2>Details</h2>${whoFields({ name: b.name, contact_name: b.contact_name, contact_phone: b.contact_phone, note: b.note })}
         ${p.access.money && rule !== "none" ? html`<div class="fields pair">${priceFields({ customer_price: plain(b.customer_price), my_price: plain(b.my_price) })}</div><p class="muted">Changing "You get" also changes the sales already counted for this batch.</p>` : ""}
-        ${p.access.money && b.channel === "free" ? html`<div class="fields pair">${freeFields({ free_months: String(b.free_months), keep_price: plain(b.keep_price) })}</div><p class="muted">Changes apply to stickers activated from now on. Customers who already activated keep what they were shown.</p>` : ""}
+        ${p.access.money && b.channel === "free" ? html`<div class="fields pair">${freeFields({ free_months: String(b.free_months), keep_price: plain(b.keep_price), keep_currency: b.keep_currency })}</div><p class="muted">Changes apply to stickers activated from now on. Customers who already activated keep what they were shown.</p>` : ""}
         <div class="actions"><button class="btn btn-main" type="submit">Save</button></div></form>`
         : html`<section class="card stack"><h2>Details</h2><p>${b.contact_name || "No contact added"}</p>${b.note ? html`<p class="muted">${b.note}</p>` : ""}</section>`}
     </div>
@@ -221,32 +226,39 @@ export const batchPage = (p: Page, b: BatchStats, payments: Payment[], printUrl:
 
 export const ordersPage = (p: Page, orders: AdminOrder[], pageNo: number, more: boolean) =>
   page(p, "Website orders", "orders", html`<div><h1>Website orders</h1><p class="muted" style="margin-top:6px">Delivery addresses for printed orders are in your support inbox.</p></div>
-    ${orders.length ? html`<div class="rows">${orders.map((o) => html`<div class="row"><div class="split"><div><b>${o.quantity} × ${o.delivery === "physical" ? "printed" : "download"}</b><p class="muted">${dateTime(o.created_at)} · ${o.theme}</p></div><b>${rupees(o.amount)}</b></div>
+    ${orders.length ? html`<div class="rows">${orders.map((o) => html`<div class="row"><div class="split"><div><b>${o.quantity} × ${o.delivery === "physical" ? "printed" : "download"}</b><p class="muted">${dateTime(o.created_at)} · ${o.theme}${o.country ? ` · ${countryName(o.country)}` : ""}</p></div><b>${paidText(o)}</b></div>
       <div class="nums">${o.total ? html`<span><b>${o.set_up}</b> of ${o.total} activated</span>` : html`<span>Post from your printed stock</span>`}<span style="overflow-wrap:anywhere">${o.emails ?? ""}</span><span>${o.buyer_phone}</span></div><p class="muted"><code style="overflow-wrap:anywhere">${o.id}</code></p></div>`)}</div>` : html`<div class="card empty"><h3>No orders here</h3></div>`}
     <div class="actions">${pageNo > 1 ? html`<a class="btn btn-line" href="/admin/orders?page=${pageNo - 1}">Newer</a>` : ""}${more ? html`<a class="btn btn-line" href="/admin/orders?page=${pageNo + 1}">Older</a>` : ""}</div>`);
 
 // ---------------------------------------------------------------- customers
 
 const who = (c: Customer) => c.name || c.email || c.phone || "Website buyer";
-const FILTER_LABEL: Record<CustomerFilter, string> = { all: "All", stickers: "Has a sticker", free: "In free period", unpaid: "Free period ended, not paid", none: "No sticker set up" };
+const FILTER_LABEL: Record<CustomerFilter, string> = { all: "All", stickers: "Has a sticker", free: "In free period", unpaid: "Free period ended, not paid", none: "No sticker set up", email: "Said yes to offers by email", whatsapp: "Said yes to offers by WhatsApp" };
 
 export const customersPage = (
   p: Page,
   list: Customer[],
   counts: Record<"total" | "month" | "active" | "unpaid", number>,
-  o: { q: string; filter: CustomerFilter; pageNo: number; more: boolean }
+  o: { q: string; filter: CustomerFilter; country: string; countries: { country: string; n: number }[]; pageNo: number; more: boolean }
 ) => {
-  const link = (filter: string, pageNo = 1) => `/admin/customers?${new URLSearchParams({ ...(o.q ? { q: o.q } : {}), ...(filter !== "all" ? { show: filter } : {}), ...(pageNo > 1 ? { page: String(pageNo) } : {}) })}`;
+  const link = (filter: string, pageNo = 1) => `/admin/customers?${new URLSearchParams({ ...(o.q ? { q: o.q } : {}), ...(filter !== "all" ? { show: filter } : {}), ...(o.country ? { country: o.country } : {}), ...(pageNo > 1 ? { page: String(pageNo) } : {}) })}`;
   return page(p, "Customers", "customers", html`<h1>Customers</h1>
     <section class="stats four"><div class="stat"><b>${counts.total}</b><span>Customers</span></div><div class="stat"><b>${counts.month}</b><span>New this month</span></div><div class="stat"><b>${counts.active}</b><span>With a working sticker</span></div><div class="stat"><b class="${counts.unpaid ? "owed" : ""}">${counts.unpaid}</b><span>Free period ended, not paid</span></div></section>
-    <form class="search" method="get" action="/admin/customers">${o.filter !== "all" ? html`<input type="hidden" name="show" value="${o.filter}" />` : ""}<input type="search" name="q" value="${o.q}" maxlength="80" aria-label="Search customers" placeholder="Name, email, phone or vehicle" /><button class="btn btn-main" type="submit">Find</button></form>
-    <div class="chips">${Object.entries(FILTER_LABEL).map(([id, label]) => html`<a class="btn ${id === o.filter ? "btn-main" : "btn-line"}" href="${link(id)}">${label}</a>`)}</div>
+    <form class="stack" method="get" action="/admin/customers" id="find">
+      <div class="search"><input type="search" name="q" value="${o.q}" maxlength="80" aria-label="Search customers" placeholder="Name, email, phone or vehicle" /><button class="btn btn-main" type="submit">Find</button></div>
+      <div class="fields pair"><select name="show" aria-label="Show">${Object.entries(FILTER_LABEL).map(([id, label]) => html`<option value="${id}" ${id === o.filter ? "selected" : ""}>${label}</option>`)}</select>
+      ${o.countries.length > 1 || o.country ? html`<select name="country" aria-label="Country"><option value="">All countries</option>${o.countries.map((x) => html`<option value="${x.country}" ${x.country === o.country ? "selected" : ""}>${countryName(x.country)} (${x.n})</option>`)}</select>` : ""}</div>
+    </form>
+    <script>document.querySelectorAll("#find select").forEach(function (x) { x.addEventListener("change", function () { x.form.submit(); }); });</script>
+    ${o.filter === "email" || o.filter === "whatsapp" ? html`<div class="card stack"><p>Only these people agreed to offers by ${o.filter === "email" ? "email" : "WhatsApp"}. Download a fresh list before each campaign, because people can change their mind.</p><div class="actions"><a class="btn btn-line" href="/admin/customers/offers.csv?channel=${o.filter}">Download list (CSV)</a></div><p class="muted">Every offer must include the person's unsubscribe link from the list${o.filter === "email" ? " and your postal address" : ""}.</p></div>` : ""}
     ${list.length ? html`<div class="rows">${list.map((c) => html`<a class="row" href="/admin/customers/${c.key}">
       <div class="split"><div style="overflow-wrap:anywhere"><b>${who(c)}</b><p class="muted">${[c.name ? c.email : "", c.name || c.email ? c.phone : ""].filter(Boolean).join(" · ")}</p></div>${c.unpaid ? html`<span class="pill wait">Not paid</span>` : c.on_free ? html`<span class="pill on">Free period</span>` : ""}</div>
-      <div class="nums"><span><b>${c.stickers}</b> sticker${c.stickers === 1 ? "" : "s"}</span><span><b>${rupees(c.paid)}</b> paid online</span><span>${c.user_id ? "Joined" : "Ordered"} ${date(c.since)}</span>${c.user_id ? "" : html`<span>Never signed in</span>`}</div></a>`)}</div>`
+      <div class="nums"><span><b>${c.stickers}</b> sticker${c.stickers === 1 ? "" : "s"}</span><span><b>${rupees(c.paid)}</b> paid online</span><span>${c.user_id ? "Joined" : "Ordered"} ${date(c.since)}</span>${c.user_id ? "" : html`<span>Never signed in</span>`}${c.country ? html`<span>${countryName(c.country)}</span>` : ""}${c.email_ok || c.whatsapp_ok ? html`<span>Offers: ${[c.email_ok ? "email" : "", c.whatsapp_ok ? "WhatsApp" : ""].filter(Boolean).join(", ")}</span>` : ""}</div></a>`)}</div>`
       : html`<div class="card empty"><h3>${o.q || o.filter !== "all" ? "Nobody matches" : "No customers yet"}</h3><p class="muted">${o.q ? "Try part of the name, email, phone or vehicle number." : "People appear here when they sign in, activate a sticker or order on the website."}</p></div>`}
     <div class="actions">${o.pageNo > 1 ? html`<a class="btn btn-line" href="${link(o.filter, o.pageNo - 1)}">Newer</a>` : ""}${o.more ? html`<a class="btn btn-line" href="${link(o.filter, o.pageNo + 1)}">Older</a>` : ""}</div>`);
 };
+
+const SOURCE_LABEL: Record<string, string> = { activation: "After activating", account: "In their account", unsubscribe: "Unsubscribe link" };
 
 const stickerState = (t: CustomerTag): [string, string] =>
   t.blocked_at ? ["wait", "Turned off by us"]
@@ -256,21 +268,21 @@ const stickerState = (t: CustomerTag): [string, string] =>
     : ["on", "Active"];
 
 const freeLine = (t: CustomerTag) => {
-  const price = rupees(t.keep_price ?? 0);
+  const price = cash(t.keep_price ?? 0, t.keep_currency);
   switch (freeState(t)) {
-    case "free": return `Free until ${lastFreeDay(t.free_until!)}, then ${price}`;
-    case "extra": return `Ended ${lastFreeDay(t.free_until!)}. Pauses after ${lastExtraDay(t.free_until!)} unless ${price} is paid`;
-    case "ended": return `Ended ${lastFreeDay(t.free_until!)}. ${price} not paid`;
-    case "paid": return t.kept_amount ? `Paid ${rupees(t.kept_amount)} on ${date(t.paid_at!)}` : "Paid";
+    case "free": return `Free until ${lastFreeDay(t.free_until!, t.time_zone)}, then ${price}`;
+    case "extra": return `Ended ${lastFreeDay(t.free_until!, t.time_zone)}. Pauses after ${lastExtraDay(t.free_until!, t.time_zone)} unless ${price} is paid`;
+    case "ended": return `Ended ${lastFreeDay(t.free_until!, t.time_zone)}. ${price} not paid`;
+    case "paid": return t.kept_amount ? `Paid ${cash(t.kept_amount, t.kept_currency ?? "INR")} on ${date(t.paid_at!)}` : "Paid";
     default: return "";
   }
 };
 
-export const customerPage = (p: Page, c: Customer, tags: CustomerTag[], orders: AdminOrder[]) => {
+export const customerPage = (p: Page, c: Customer, tags: CustomerTag[], orders: AdminOrder[], consents: Consent[]) => {
   const wa = whatsappDigits(c.phone);
   return page(p, who(c), "customers", html`
     <nav class="crumbs" aria-label="Breadcrumb"><a href="/admin/customers">← Customers</a></nav>
-    <div style="overflow-wrap:anywhere"><h1>${who(c)}</h1><p class="muted" style="margin-top:6px">${c.user_id ? `Joined ${date(c.since)}` : `First order ${date(c.since)}. Has never signed in.`}</p></div>
+    <div style="overflow-wrap:anywhere"><h1>${who(c)}</h1><p class="muted" style="margin-top:6px">${c.user_id ? `Joined ${date(c.since)}` : `First order ${date(c.since)}. Has never signed in.`}${c.country ? ` · ${countryName(c.country)}` : ""}</p></div>
     <section class="stats"><div class="stat"><b>${c.stickers}</b><span>Stickers</span></div><div class="stat"><b>${c.active}</b><span>Working</span></div><div class="stat"><b>${rupees(c.paid)}</b><span>Paid online</span></div></section>
     <div class="two"><div class="stack">
       <section class="stack"><h2>Stickers</h2>${tags.length ? html`<div class="rows">${tags.map((t) => {
@@ -290,13 +302,18 @@ export const customerPage = (p: Page, c: Customer, tags: CustomerTag[], orders: 
             ${t.payment_id ? html`<div><span class="muted">Payment ID</span><code style="overflow-wrap:anywhere">${t.payment_id}</code></div>` : ""}
           </div></div>`;
       })}</div>` : html`<div class="card empty"><p class="muted">No sticker set up yet.</p></div>`}</section>
-      ${orders.length ? html`<section class="stack"><h2>Website orders</h2><div class="rows">${orders.map((o) => html`<div class="row"><div class="split"><div><b>${o.quantity} × ${o.delivery === "physical" ? "printed" : "download"}</b><p class="muted">${dateTime(o.created_at)}</p></div><b>${rupees(o.amount)}</b></div>
+      ${orders.length ? html`<section class="stack"><h2>Website orders</h2><div class="rows">${orders.map((o) => html`<div class="row"><div class="split"><div><b>${o.quantity} × ${o.delivery === "physical" ? "printed" : "download"}</b><p class="muted">${dateTime(o.created_at)}</p></div><b>${paidText(o)}</b></div>
         <div class="nums">${o.total ? html`<span><b>${o.set_up}</b> of ${o.total} activated</span>` : html`<span>Post from your printed stock</span>`}</div><p class="muted" style="overflow-wrap:anywhere"><code>${o.id}</code> · <code>${o.payment_id}</code></p></div>`)}</div></section>` : ""}
     </div>
     <aside class="stack first-on-phone"><section class="card stack"><h2>Contact</h2>
       <div class="list" style="overflow-wrap:anywhere"><div><span class="muted">Email</span><b style="text-align:right;min-width:0">${c.email || "Not given"}</b></div><div><span class="muted">Phone</span><b>${c.phone || "Not given"}</b></div></div>
       <div class="actions">${c.phone ? html`<a class="btn btn-line" href="tel:${c.phone}">Call</a>` : ""}${c.phone.startsWith("+") ? html`<a class="btn btn-wa" href="https://wa.me/${wa}" target="_blank" rel="noopener">WhatsApp</a>` : ""}${c.email ? html`<a class="btn btn-line" href="mailto:${c.email}">Email</a>` : ""}</div>
-      <p class="muted">Use these to help with their order or sticker, not for promotions they didn't ask for.</p></section></aside></div>`);
+      <p class="muted">Use these to help with their order or sticker, not for promotions they didn't agree to.</p></section>
+      <section class="card stack"><h2>Offers</h2><div class="list">${([["email", "Email"], ["whatsapp", "WhatsApp"]] as const).map(([ch, label]) => {
+        const last = consents.find((x) => x.channel === ch);
+        return html`<div><span class="muted">${label}</span>${last ? html`<span style="text-align:right"><b>${last.granted ? "Yes" : "No"}</b><br /><span class="muted">since ${date(last.created_at)}</span></span>` : html`<b>Not asked yet</b>`}</div>`;
+      })}</div>
+      ${consents.length ? html`<details class="more"><summary>Proof and history</summary><div class="rows" style="margin-top:8px">${consents.map((x) => html`<div style="border-top:1px solid var(--line);padding-top:8px;overflow-wrap:anywhere"><b>${x.granted ? "Yes" : "No"} · ${x.channel === "email" ? "Email" : "WhatsApp"}</b><p class="muted">${dateTime(x.created_at)} India time · ${SOURCE_LABEL[x.source] ?? x.source}${x.country ? ` · ${countryName(x.country)}` : ""}</p><p class="muted">${x.address}</p><p class="muted">They saw: “${x.wording}”</p></div>`)}</div></details>` : ""}</section></aside></div>`);
 };
 
 // ---------------------------------------------------------------- stickers
@@ -308,9 +325,38 @@ export const stickersPage = (p: Page, q: string, found: AdminTag[], tagOrigin: s
     <form class="search" method="get" action="/admin/stickers"><input type="search" name="q" value="${q}" maxlength="80" aria-label="Sticker ID or vehicle number" placeholder="Sticker ID or vehicle number" /><button class="btn btn-main" type="submit">Find</button></form>
     ${q && !found.length ? html`<div class="card empty"><h3>No sticker found</h3><p class="muted">Check the ID (the 8 characters at the end of the QR link) or type the full vehicle number.</p></div>` : ""}
     ${found.map((t) => html`<section class="card stack"><div class="split"><h2><code>${t.id}</code></h2>${t.blocked_at ? html`<span class="pill wait">Turned off by us</span>` : t.status === "active" ? html`<span class="pill on">Active</span>` : t.status === "disabled" ? html`<span class="pill off">Turned off by owner</span>` : html`<span class="pill wait">Not activated</span>`}</div>
-      <div class="list"><div><span class="muted">Came from</span>${t.batch_id ? html`<a href="/admin/batches/${t.batch_id}"><b>Batch</b></a>` : html`<b>Website order</b>`}</div>${p.access.team && t.owner_id ? html`<div><span class="muted">Customer</span><a href="/admin/customers/${t.owner_id}"><b>See details</b></a></div>` : ""}<div><span class="muted">Vehicle</span><b>${t.vehicle_no || "Not added"}</b></div><div><span class="muted">Phone</span><b>${mask(t.phone)}</b></div><div><span class="muted">Activated</span><b>${t.activated_at ? date(t.activated_at) : "No"}</b></div>${freeState(t) === "none" ? "" : html`<div><span class="muted">Free period</span><b>${freeState(t) === "paid" ? "Paid, no end date" : `${freeState(t) === "free" ? "Until" : "Ended"} ${lastFreeDay(t.free_until!)}`}</b></div>`}</div>
+      <div class="list"><div><span class="muted">Came from</span>${t.batch_id ? html`<a href="/admin/batches/${t.batch_id}"><b>Batch</b></a>` : html`<b>Website order</b>`}</div>${p.access.team && t.owner_id ? html`<div><span class="muted">Customer</span><a href="/admin/customers/${t.owner_id}"><b>See details</b></a></div>` : ""}<div><span class="muted">Vehicle</span><b>${t.vehicle_no || "Not added"}</b></div><div><span class="muted">Phone</span><b>${mask(t.phone)}</b></div><div><span class="muted">Activated</span><b>${t.activated_at ? date(t.activated_at) : "No"}</b></div>${freeState(t) === "none" ? "" : html`<div><span class="muted">Free period</span><b>${freeState(t) === "paid" ? "Paid, no end date" : `${freeState(t) === "free" ? "Until" : "Ended"} ${lastFreeDay(t.free_until!, t.time_zone)}`}</b></div>`}</div>
       <div class="actions"><a class="btn btn-line" href="${tagOrigin}/${t.id}" target="_blank" rel="noopener">See scan page</a>
       ${p.access.stickers ? html`<form method="post" action="/admin/stickers/${t.id}/block"><input type="hidden" name="block" value="${t.blocked_at ? "0" : "1"}" /><button class="btn ${t.blocked_at ? "btn-main" : "btn-danger"}" type="submit">${t.blocked_at ? "Turn back on" : "Turn off"}</button></form>` : ""}</div></section>`)}</div>`);
+
+// ---------------------------------------------------------------- countries
+
+export const countriesPage = (p: Page, markets: Market[], sales: { country: string; orders: number; amount: number }[], open?: string) => {
+  const order = (m: Market) => (m.country === "IN" ? "0" : m.country === ELSEWHERE ? "2" : `1${countryName(m.country)}`);
+  const list = [...markets].sort((a, b) => order(a).localeCompare(order(b)));
+  const have = new Set(markets.map((m) => m.country));
+  const sold = new Map(sales.map((x) => [x.country, x]));
+  const unknown = sold.get("");
+  const foreign = markets.some((m) => m.currency !== "INR" && PRODUCT_IDS.some((id) => m.products[id].on));
+  const outside = sales.filter((x) => x.country && !have.has(x.country));
+  return page(p, "Countries", "countries", html`<div><h1>Countries</h1><p class="muted" style="margin-top:6px">What the website sells in each country, and for how much. Turning something off only stops new sales. Stickers people already have keep working everywhere.</p></div>
+    ${foreign ? html`<div class="card"><p><b>Selling in a foreign currency?</b> International payments must be turned on in your Razorpay account first, or those payments fail. Razorpay pays you in rupees.</p></div>` : ""}
+    <div class="rows">${list.map((m) => {
+      const live = PRODUCT_IDS.filter((id) => m.products[id].on);
+      const s = sold.get(m.country);
+      return html`<details class="row" id="c-${m.country === ELSEWHERE ? "else" : m.country}" ${open === m.country ? "open" : ""}><summary style="cursor:pointer;list-style:none"><div class="split"><div><b>${countryName(m.country)}</b><p class="muted">${live.length ? live.map((id) => `${PRODUCTS[id].label} ${cash(m.products[id].price, m.currency)}`).join(" · ") : "Nothing on sale"}${s ? ` · ${s.orders} order${s.orders === 1 ? "" : "s"}, ${rupees(s.amount)}` : ""}</p></div><span class="pill ${live.length ? "on" : "off"}">${live.length ? "On" : "Off"}</span></div><span class="btn-text" style="font-size:13px;padding:0">Change</span></summary>
+        <form class="stack" method="post" action="/admin/countries" style="margin-top:14px"><input type="hidden" name="country" value="${m.country}" />
+          ${EUROPE.includes(m.country) ? html`<p class="flash" style="background:#fff5df;color:#8a5a00">Ask a tax adviser about VAT before selling here. It can apply from the first sale.</p>` : m.country === ELSEWHERE ? html`<p class="muted">Used for every country that isn't listed here. Turn everything off to sell only in the countries you've added.</p>` : ""}
+          <label class="field">Currency<select name="currency">${CURRENCIES.map((x) => html`<option ${x === m.currency ? "selected" : ""}>${x}</option>`)}</select></label>
+          ${PRODUCT_IDS.map((id) => canSell(id, m.country)
+            ? html`<div class="fields pair" style="align-items:end"><label class="check"><input type="checkbox" name="on_${id}" value="1" ${m.products[id].on ? "checked" : ""} /><span>${PRODUCTS[id].label}</span></label><label class="field">Price each<input type="number" name="price_${id}" min="0" max="100000" step="0.01" inputmode="decimal" value="${plain(m.products[id].price)}" /></label></div>`
+            : html`<p class="muted">${PRODUCTS[id].label}: India only for now.</p>`)}
+          <div class="actions"><button class="btn btn-main" type="submit">Save</button></div></form>
+        ${m.country === "IN" || m.country === ELSEWHERE ? "" : html`<form method="post" action="/admin/countries/remove"><input type="hidden" name="country" value="${m.country}" /><button class="btn btn-text" type="submit">Remove, and treat like Everywhere else</button></form>`}</details>`;
+    })}</div>
+    <form class="card stack narrow" method="post" action="/admin/countries"><h2>Add a country</h2><input type="hidden" name="add" value="1" /><div class="search"><select name="country" required aria-label="Country"><option value="">Choose one</option>${allCountries().filter(([code]) => !have.has(code)).map(([code, name]) => html`<option value="${code}">${name}</option>`)}</select><button class="btn btn-main" type="submit">Add</button></div><p class="muted">It starts with everything off. Set the currency and prices, then turn products on.</p></form>
+    ${outside.length || unknown ? html`<section class="stack"><h2>Other website sales</h2><div class="card"><div class="list">${outside.map((x) => html`<div><span>${countryName(x.country)}</span><b>${x.orders} · ${rupees(x.amount)}</b></div>`)}${unknown ? html`<div><span class="muted">Before countries were recorded</span><b>${unknown.orders} · ${rupees(unknown.amount)}</b></div>` : ""}</div></div></section>` : ""}`);
+};
 
 // ---------------------------------------------------------------- team
 

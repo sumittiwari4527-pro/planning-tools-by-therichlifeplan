@@ -18,7 +18,10 @@ import {
 import admin, { adminAccess } from "./admin";
 import { createDb, SCAN_ACTIONS, type Db, type ScanAction, type Tag, type TagDetails, type TagPayment, type User } from "./db";
 import type { Env } from "./env";
+import { CHANNELS, consentWording } from "./consent";
 import { canPay, freeState, freeUntil } from "./free-period";
+import { geo } from "./geo";
+import { countryName, ELSEWHERE, emergencyNumber, isCountry, marketFor, PRODUCT_IDS } from "./markets";
 import { checkPaymentSignature, createKeepOrder, findKeepPayment, loadPaidTagOrder, NotATagOrder, NotFoundAtRazorpay, verifyTagOrderPayment, type VerifiedTagOrder } from "./razorpay";
 import {
   activationToken,
@@ -30,8 +33,9 @@ import {
   TAG_ID_REGEX,
   timingSafeEqualStr,
   transferToken,
+  unsubscribeToken,
 } from "./util";
-import { acceptTransferPage, accountMessagePage, activatePage, dashboardPage, editPage, loginPage, payPage } from "./account-views";
+import { acceptTransferPage, accountMessagePage, activatePage, dashboardPage, editPage, loginPage, payPage, termsKey, unsubscribePage } from "./account-views";
 import { messagePage as scanMessagePage, notActivatedPage, scanPage } from "./views";
 
 type Ctx = Context<Env>;
@@ -117,7 +121,7 @@ const DEMO: TagDetails & { id: string } = {
 
 // Sample page for the preview QR on the product page. Buttons don't call anyone.
 app.get("/demo", (c) => {
-  const page = scanPage(DEMO, c.env.SITE_ORIGIN, { demo: true });
+  const page = scanPage(DEMO, c.env.SITE_ORIGIN, { demo: true, emergency: emergencyNumber(geo(c).country) });
   return c.html(String(page).replace(/href="(tel:|https:\/\/wa\.me)[^"]*"/g, 'href="#" onclick="return false"'));
 });
 
@@ -136,7 +140,7 @@ app.get(`/:id{${TAG_ID_PATTERN}}`, async (c) => {
     );
   }
   c.executionCtx.waitUntil(db(c).logScan(tag.id, "view").catch(() => {}));
-  return c.html(scanPage(tag, c.env.SITE_ORIGIN, { paused: freeState(tag) === "ended" ? `${c.env.ACCOUNT_ORIGIN}/dashboard/${tag.id}/pay` : undefined }));
+  return c.html(scanPage(tag, c.env.SITE_ORIGIN, { paused: freeState(tag) === "ended" ? `${c.env.ACCOUNT_ORIGIN}/dashboard/${tag.id}/pay` : undefined, emergency: emergencyNumber(geo(c).country) }));
 });
 
 // Taps on the scan page buttons (sent with navigator.sendBeacon). No personal data stored.
@@ -167,6 +171,7 @@ const allowSite = (c: Ctx, next: () => Promise<void>) => {
 };
 app.use("/api/orders/*", allowSite);
 app.use("/api/health", allowSite);
+app.use("/api/store", allowSite);
 
 // The website checks this before taking a payment, so nobody pays while stickers can't be created.
 app.get("/api/health", async (c) => {
@@ -178,6 +183,28 @@ app.get("/api/health", async (c) => {
     console.error("Health check failed", error);
     return c.json({ ok: false }, 503);
   }
+});
+
+/**
+ * What is sold in a country, and for how much. The checkout shows this, and the website's server
+ * reads it again when it creates the payment, so a price is only ever set in the admin dashboard.
+ * Without ?country= it answers for wherever the visitor is.
+ */
+app.get("/api/store", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const asked = c.req.query("country");
+  const country = (asked ?? geo(c).country).toUpperCase();
+  const markets = await db(c).listMarkets();
+  const market = marketFor(markets, country);
+  return c.json({
+    country: isCountry(country) ? country : "",
+    name: isCountry(country) ? countryName(country) : "your country",
+    currency: market.currency,
+    products: Object.fromEntries(PRODUCT_IDS.map((id) => [id, { on: market.products[id].on, price: market.products[id].price }])),
+    // For "Buying from". Hidden for visitors in India while there's nothing else to choose. Someone abroad can
+    // pick India, for example to have a printed sticker posted to family there.
+    countries: markets.length > 2 || market.country === ELSEWHERE ? markets.filter((m) => m.country !== ELSEWHERE).map((m) => ({ code: m.country, name: countryName(m.country) })).sort((a, b) => a.name.localeCompare(b.name)) : [],
+  });
 });
 
 const razorpayCreds = (c: Ctx) => ({
@@ -203,15 +230,16 @@ const saveOrder = (c: Ctx, verified: VerifiedTagOrder) =>
     },
     verified.emails,
     // Digital orders get their stickers now. Printed orders are posted from stock.
-    verified.delivery === "digital" ? verified.quantity : 0
+    verified.delivery === "digital" ? verified.quantity : 0,
+    { country: verified.country, currency: verified.currency, amount_inr: verified.amountInr }
   );
 
 /** Checks with Razorpay that a saved order is paid, and records it. Safe to call again. */
 const settleKeepPayment = async (c: Ctx, saved: TagPayment) => {
   if (saved.paid_at) return true;
-  const paymentId = await findKeepPayment(saved, razorpayCreds(c));
-  if (!paymentId) return false;
-  await db(c).markTagPaid(saved, paymentId);
+  const payment = await findKeepPayment(saved, razorpayCreds(c));
+  if (!payment) return false;
+  await db(c).markTagPaid(saved, payment.id, payment.amountInr);
   return true;
 };
 
@@ -322,7 +350,9 @@ app.post("/api/orders/setup", async (c) => {
   );
   const { details, errors } = readDetails(asForm);
   if (errors.length) return c.json({ error: errors.join(" ") }, 400);
-  if (!(await d.activateTag(tag.id, null, details))) return c.json({ error: "This sticker was set up a moment ago." }, 409);
+  const activated = await d.activateTag(tag.id, null, details);
+  if (activated) await d.rememberPlace({ tagId: tag.id }, geo(c).country, geo(c).timeZone);
+  if (!activated) return c.json({ error: "This sticker was set up a moment ago." }, 409);
   return c.json({ ok: true, scanUrl: `${c.env.TAG_ORIGIN}/${tag.id}` });
 });
 
@@ -484,7 +514,7 @@ app.get(`/activate/:id{${TAG_ID_PATTERN}}`, async (c) => {
   const token = c.req.query("t") ?? "";
   const { tag, page } = await activationGate(c, user, token);
   if (!tag) return page;
-  return c.html(activatePage(user, tag.id, blankDetails(user), { siteOrigin: c.env.SITE_ORIGIN, token, terms: await db(c).freeTerms(tag), given: tag }));
+  return c.html(activatePage(user, tag.id, blankDetails(user), { siteOrigin: c.env.SITE_ORIGIN, token, terms: await db(c).freeTerms(tag), given: tag, timeZone: geo(c).timeZone }));
 });
 
 app.post(`/activate/:id{${TAG_ID_PATTERN}}`, async (c) => {
@@ -498,13 +528,14 @@ app.post(`/activate/:id{${TAG_ID_PATTERN}}`, async (c) => {
   const { details, errors } = readDetails(f);
   const terms = await db(c).freeTerms(tag);
   // Nobody is held to a price or period they weren't shown.
-  if (terms && f.terms !== `${terms.months}:${terms.price}`) errors.push("The free period or price changed while this page was open. Check it below, then activate.");
+  if (terms && f.terms !== termsKey(terms)) errors.push("The free period or price changed while this page was open. Check it below, then activate.");
   if (errors.length) {
-    return c.html(activatePage(user, tag.id, details, { siteOrigin: c.env.SITE_ORIGIN, token, flash: { kind: "err", text: errors.join(" ") }, terms, given: tag }), 400);
+    return c.html(activatePage(user, tag.id, details, { siteOrigin: c.env.SITE_ORIGIN, token, flash: { kind: "err", text: errors.join(" ") }, terms, given: tag, timeZone: geo(c).timeZone }), 400);
   }
-  if (!(await db(c).activateTag(tag.id, user.id, details, terms ? { until: freeUntil(Date.now(), terms.months), price: terms.price } : undefined))) {
+  if (!(await db(c).activateTag(tag.id, user.id, details, terms ? { until: freeUntil(Date.now(), terms.months, geo(c).timeZone), price: terms.price, currency: terms.currency } : undefined))) {
     return c.html(messagePage(c, "Already activated", "Someone activated this sticker a moment ago."), 409);
   }
+  await db(c).rememberPlace({ tagId: tag.id, userId: user.id }, geo(c).country, geo(c).timeZone);
   return c.redirect(`/dashboard/${tag.id}?activated=1`);
 });
 
@@ -516,6 +547,7 @@ app.get("/dashboard", async (c) => {
   rememberSignedIn(c);
   const d = db(c);
   await d.adoptOrderStickers(user.id, user.email);
+  if (user.country === "") c.executionCtx.waitUntil(d.rememberPlace({ userId: user.id }, geo(c).country, ""));
   const [tags, pendingTags, orders] = await Promise.all([
     d.listOwnerTags(user.id),
     d.pendingTagsForEmail(user.email),
@@ -544,9 +576,62 @@ app.get("/dashboard", async (c) => {
       bulk,
       printedOrders,
       c.env.SITE_ORIGIN,
-      "cancelled" in c.req.query() ? "Links cancelled. Links you already sent no longer work. Share again to send a new one." : undefined,
-      !!(await adminAccess(c.env, user.email))
+      "offers" in c.req.query() ? "Your choice about offers is saved." : "cancelled" in c.req.query() ? "Links cancelled. Links you already sent no longer work. Share again to send a new one." : undefined,
+      !!(await adminAccess(c.env, user.email)),
+      await offersFor(c, user)
     ));
+});
+
+/** What to show about offers, or undefined if answers can't be saved yet. */
+const offersFor = async (c: Ctx, user: User) => {
+  const state = await db(c).consentState(user.id);
+  return state ? { state, email: user.email, phone: await db(c).ownPhone(user.id) } : undefined;
+};
+
+app.post("/dashboard/offers", async (c) => {
+  const user = await currentUser(c, db(c));
+  if (!user) return loginRedirect(c);
+  const f = await c.req.parseBody();
+  const offers = await offersFor(c, user);
+  if (!offers) return c.redirect("/dashboard");
+  const yes = f.answer !== "no";
+  // Record only what was on the form: the number must be the one they were shown.
+  const shown = CHANNELS.filter((ch) => ch === "email" || (offers.phone && f.phone === offers.phone));
+  const answers = shown
+    .map((channel) => {
+      const address = channel === "email" ? user.email : offers.phone;
+      return { channel, granted: yes && f[channel] === "1", address, wording: consentWording(channel, address) };
+    })
+    .filter((a) => {
+      const last = offers.state[a.channel];
+      return !last || !!last.granted !== a.granted || (a.granted && last.address !== a.address);
+    });
+  const next = /^\/dashboard(\/[a-z0-9]{8})?$/.test(String(f.next)) ? String(f.next) : "/dashboard";
+  await db(c).addConsents(user.id, answers, next === "/dashboard" ? "account" : "activation", geo(c).country);
+  return c.redirect(`${next}?offers=saved`);
+});
+
+// Link at the bottom of every offer. No sign-in: the signed token shows who it's for.
+// The page has a button because mail scanners open links by themselves; mail apps can post to it directly.
+const unsubscriber = async (c: Ctx) => {
+  const u = c.req.query("u") ?? "";
+  const t = c.req.query("t") ?? "";
+  const ok = !!u && timingSafeEqualStr(await unsubscribeToken(c.env.TAG_LINK_SECRET, u), t) && (await db(c).userExists(u));
+  return ok ? { u, t } : null;
+};
+const badUnsubscribe = (c: Ctx) =>
+  c.html(messagePage(c, "This link doesn't work", "It may be cut off. Sign in to turn offers off in your account, or reply to the email.", { href: "/dashboard", label: "My account" }), 400);
+app.get("/unsubscribe", async (c) => {
+  const who = await unsubscriber(c);
+  return who ? c.html(unsubscribePage(who, c.env.SITE_ORIGIN, false)) : badUnsubscribe(c);
+});
+app.post("/unsubscribe", async (c) => {
+  const who = await unsubscriber(c);
+  if (!who) return badUnsubscribe(c);
+  const state = (await db(c).consentState(who.u)) ?? {};
+  const answers = CHANNELS.filter((ch) => state[ch]?.granted).map((channel) => ({ channel, granted: false, address: state[channel]!.address, wording: "Stop all offers" }));
+  await db(c).addConsents(who.u, answers, "unsubscribe", geo(c).country);
+  return c.html(unsubscribePage(who, c.env.SITE_ORIGIN, true));
 });
 
 app.post("/dashboard/orders/:orderId/access", async (c) => {
@@ -594,9 +679,10 @@ const renderEdit = async (c: Ctx, flash?: { kind: "ok" | "err"; text: string }, 
     "transfer" in c.req.query()
       ? `${c.env.ACCOUNT_ORIGIN}/transfer/${tag.id}?t=${await transferToken(c.env.TAG_LINK_SECRET, tag.id, tag.token_version)}`
       : undefined;
+  const offers = "activated" in c.req.query() ? await offersFor(c, user) : undefined;
   const summary = await db(c).scanSummary(tag.id, Date.now() - 30 * 86_400_000);
   return c.html(
-    editPage(user, { ...tag, ...(values ?? {}) }, { publicUrl: `${c.env.TAG_ORIGIN}/${tag.id}`, siteOrigin: c.env.SITE_ORIGIN, summary, flash, transferUrl }),
+    editPage(user, { ...tag, ...(values ?? {}) }, { publicUrl: `${c.env.TAG_ORIGIN}/${tag.id}`, siteOrigin: c.env.SITE_ORIGIN, summary, flash, transferUrl, offers: offers && !offers.state.email && !offers.state.whatsapp ? offers : undefined }),
     status
   );
 };
@@ -608,6 +694,8 @@ app.get(`/dashboard/:id{${TAG_ID_PATTERN}}`, (c) => {
       ? { kind: "ok" as const, text: "Your sticker is active. Scan it to see what others will see." }
       : "saved" in q
         ? { kind: "ok" as const, text: "Saved. Your scan page is updated." }
+        : "offers" in q
+          ? { kind: "ok" as const, text: "Your choice about offers is saved. You can change it in your account." }
         : "paid" in q
           ? { kind: "ok" as const, text: "Payment received. Your sticker has no end date now." }
         : "cancelled" in q
@@ -669,9 +757,9 @@ app.post(`/dashboard/:id{${TAG_ID_PATTERN}}/pay/order`, async (c) => {
       }
     }
     if (!saved || gone) {
-      saved = await d.saveTagOrder(tag.id, await createKeepOrder(tag.id, tag.keep_price, razorpayCreds(c)), tag.keep_price, saved?.order_id);
+      saved = await d.saveTagOrder(tag.id, await createKeepOrder(tag.id, tag.keep_price, tag.keep_currency ?? "INR", razorpayCreds(c)), tag.keep_price, tag.keep_currency ?? "INR", saved?.order_id);
     }
-    return c.json({ orderId: saved.order_id, amount: saved.amount });
+    return c.json({ orderId: saved.order_id, amount: saved.amount, currency: saved.currency ?? "INR" });
   } catch (error) {
     console.error("Couldn't start payment", tag.id, error);
     return c.json({ error: "Couldn't start the payment. Please try again in a moment." }, 502);

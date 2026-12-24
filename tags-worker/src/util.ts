@@ -91,3 +91,6 @@ export const activationToken = (secret: string, tagId: string, tokenVersion: num
 /** One-time "take over this sticker" link created by its owner. */
 export const transferToken = (secret: string, tagId: string, tokenVersion: number) =>
   signedToken(secret, "transfer", tagId, tokenVersion);
+
+/** "Stop offers" link for one person. Never expires. */
+export const unsubscribeToken = (secret: string, userId: string) => signedToken(secret, "unsubscribe", userId, 0);

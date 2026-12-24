@@ -1,6 +1,7 @@
 import { html, raw } from "hono/html";
 import type { OrderSummary, Tag, TagDetails, User } from "./db";
-import { canPay, EXTRA_DAYS, freeState, freeUntil, lastExtraDay, lastFreeDay, monthsText, rupees, type Terms } from "./free-period";
+import { CONSENT_NOTE, CONSENT_QUESTION, consentLabel, type ConsentState } from "./consent";
+import { canPay, EXTRA_DAYS, freeState, freeUntil, lastExtraDay, lastFreeDay, money, monthsText, zone, type Terms } from "./free-period";
 import { ICON } from "./views";
 
 /**
@@ -192,6 +193,37 @@ export const loginPage = (next: string, devLogin: boolean, siteOrigin: string) =
     </div>`
   );
 
+// ---------------------------------------------------------------- permission to send offers
+
+export type Offers = { state: ConsentState; email: string; phone: string };
+
+/** Asked once, never required. After that it folds into a small settings line. */
+const offersCard = ({ state, email, phone }: Offers, next: string) => {
+  const asked = !!(state.email || state.whatsapp);
+  const on = [state.email?.granted ? "email" : "", state.whatsapp?.granted ? "WhatsApp" : ""].filter(Boolean);
+  const form = html`<form class="stack" method="post" action="/dashboard/offers">
+    <input type="hidden" name="next" value="${next}" /><input type="hidden" name="phone" value="${phone}" />
+    <label class="check"><input type="checkbox" name="email" value="1" ${state.email?.granted ? "checked" : ""} /><span style="overflow-wrap:anywhere">${consentLabel("email", email)}</span></label>
+    ${phone ? html`<label class="check"><input type="checkbox" name="whatsapp" value="1" ${state.whatsapp?.granted ? "checked" : ""} /><span>${consentLabel("whatsapp", phone)}</span></label>` : ""}
+    <p class="muted">${CONSENT_NOTE}</p>
+    <div class="actions"><button class="btn btn-line" type="submit" name="answer" value="save">Save</button>${asked ? "" : html`<button class="btn btn-line" type="submit" name="answer" value="no">No thanks</button>`}</div>
+  </form>`;
+  return asked
+    ? html`<section class="card" id="offers"><details class="more"><summary>Offers and news: ${on.length ? `on by ${on.join(" and ")}` : "off"}. Change</summary><div class="stack" style="margin-top:12px"><p>${CONSENT_QUESTION}</p>${form}</div></details></section>`
+    : html`<section class="card stack" id="offers"><h2>${CONSENT_QUESTION}</h2>${form}</section>`;
+};
+
+export const unsubscribePage = (token: { u: string; t: string }, siteOrigin: string, done: boolean) =>
+  shell(
+    { title: "Stop offers", siteOrigin },
+    html`<div class="card empty" style="max-width:620px;margin:24px auto">
+      ${done
+        ? html`<h1 style="font-size:28px">You won't get any more offers</h1><p class="muted" style="font-size:16px">We've turned off offers by email and WhatsApp. You'll still get messages about your own stickers and orders.</p>`
+        : html`<h1 style="font-size:28px">Stop offers from RichLifeTools?</h1><p class="muted" style="font-size:16px">This turns off offers by email and WhatsApp straight away. Your stickers keep working.</p>
+          <form method="post" action="/unsubscribe?u=${token.u}&t=${token.t}"><button class="btn btn-main btn-big" type="submit">Stop all offers</button></form>`}
+    </div>`
+  );
+
 // ---------------------------------------------------------------- dashboard
 
 export type PendingTag = { tag: Tag; activateUrl: string };
@@ -202,12 +234,12 @@ const stickerPageUrl = (siteOrigin: string, ids: string[], theme: string) =>
 
 /** One line about a free sticker's end date, for its owner. */
 const freeText = (t: Tag) => {
-  const price = rupees(t.keep_price ?? 0);
+  const price = money(t.keep_price ?? 0, t.keep_currency);
   switch (freeState(t)) {
     case "free":
-      return `Free until ${lastFreeDay(t.free_until!)}, then ${price} once to keep using it.`;
+      return `Free until ${lastFreeDay(t.free_until!, t.time_zone)}, then ${price} once to keep using it.`;
     case "extra":
-      return `Your free period has ended. Pay ${price} once by ${lastExtraDay(t.free_until!)} to keep your contact buttons on.`;
+      return `Your free period has ended. Pay ${price} once by ${lastExtraDay(t.free_until!, t.time_zone)} to keep your contact buttons on.`;
     case "ended":
       return `Your free period has ended, so Call, WhatsApp and Email are paused.${t.emergency_enabled ? " Your emergency contact still works." : ""} Pay ${price} once to turn them back on.`;
     default:
@@ -236,7 +268,7 @@ const stickerCard = (t: Tag, siteOrigin: string) => {
     <p class="muted">Sticker <code>${t.id}</code></p>
     ${canPay(t) ? html`<p style="font-size:14px">${freeText(t)}</p>` : ""}
     <div class="actions">
-      ${canPay(t) && freeState(t) !== "free" ? html`<a class="btn btn-main" style="flex:1 0 100%" href="/dashboard/${t.id}/pay">Pay ${rupees(t.keep_price ?? 0)}</a>` : ""}
+      ${canPay(t) && freeState(t) !== "free" ? html`<a class="btn btn-main" style="flex:1 0 100%" href="/dashboard/${t.id}/pay">Pay ${money(t.keep_price ?? 0, t.keep_currency)}</a>` : ""}
       <a class="btn ${canPay(t) && freeState(t) !== "free" ? "btn-line" : "btn-main"}" href="/dashboard/${t.id}">Edit details</a>
       <a class="btn btn-line" href="${stickerPageUrl(siteOrigin, [t.id], t.theme)}" target="_blank" rel="noopener">Download</a>
     </div>
@@ -292,7 +324,7 @@ const printedCard = (o: OrderSummary) => html`<article class="card stack">
   <p class="muted">Paid. We post these to your address. When they arrive, scan each one and tap <b>Activate</b> before sticking it.</p>
 </article>`;
 
-export const dashboardPage = (user: User, tags: Tag[], pending: PendingTag[], bulk: BulkOrder[], printed: OrderSummary[], siteOrigin: string, flash?: string, admin = false) => {
+export const dashboardPage = (user: User, tags: Tag[], pending: PendingTag[], bulk: BulkOrder[], printed: OrderSummary[], siteOrigin: string, flash?: string, admin = false, offers?: Offers) => {
   const buyUrl = `${siteOrigin}/products/smart-parking-sticker`;
   const active = tags.filter((t) => t.status === "active").length;
   const toSetUp =
@@ -329,6 +361,8 @@ export const dashboardPage = (user: User, tags: Tag[], pending: PendingTag[], bu
         ? html`<section class="stack"><h2>Orders</h2>${bulk.map((b) => bulkCard(b, siteOrigin))}${printed.map(printedCard)}</section>`
         : ""}
 
+      ${offers && tags.length ? offersCard(offers, "/dashboard") : ""}
+
       <section class="stack">
         <h2>More from RichLifeTools</h2>
         <div class="grid">
@@ -342,6 +376,9 @@ export const dashboardPage = (user: User, tags: Tag[], pending: PendingTag[], bu
 };
 
 // ---------------------------------------------------------------- set up and edit
+
+/** What the customer was shown, checked again when they submit. */
+export const termsKey = (t: Terms) => `${t.months}:${t.price}:${t.currency}`;
 
 const checkbox = (name: string, checked: number, label: unknown) =>
   html`<label class="check"><input type="checkbox" name="${name}" value="1" ${checked ? "checked" : ""} /><span>${label}</span></label>`;
@@ -380,7 +417,7 @@ export const activatePage = (
   user: User,
   tagId: string,
   values: TagDetails,
-  opts: { siteOrigin: string; token?: string; flash?: { kind: "ok" | "err"; text: string }; terms?: Terms | null; /** Handed over with a free period already running. */ given?: Tag }
+  opts: { siteOrigin: string; token?: string; flash?: { kind: "ok" | "err"; text: string }; terms?: Terms | null; /** Handed over with a free period already running. */ given?: Tag; timeZone?: string }
 ) =>
   shell(
     { title: "Set up your sticker", siteOrigin: opts.siteOrigin, user },
@@ -394,10 +431,10 @@ export const activatePage = (
         ${opts.terms
           ? html`<section class="card stack"><h2>Free for ${monthsText(opts.terms.months)}</h2>
               <ul class="muted" style="margin:0;padding-left:18px;display:grid;gap:6px;font-size:15px">
-                <li>Free until <b>${lastFreeDay(freeUntil(Date.now(), opts.terms.months))}</b> if you activate today. You don't pay anything now.</li>
-                <li>To keep using it after that, pay <b>${rupees(opts.terms.price)} once</b>. No yearly fee, and nothing is charged automatically.</li>
+                <li>Free until <b>${lastFreeDay(freeUntil(Date.now(), opts.terms.months, opts.timeZone), opts.timeZone)}</b> if you activate today. You don't pay anything now.</li>
+                <li>To keep using it after that, pay <b>${money(opts.terms.price, opts.terms.currency)} once</b>. No yearly fee, and nothing is charged automatically.</li>
                 <li>If you don't pay, Call, WhatsApp and Email pause ${EXTRA_DAYS} days later. Your emergency contact keeps working.</li>
-              </ul></section><input type="hidden" name="terms" value="${opts.terms.months}:${opts.terms.price}" />`
+              </ul></section><input type="hidden" name="terms" value="${termsKey(opts.terms)}" />`
           : opts.given && canPay(opts.given)
             ? html`<section class="card"><p style="font-size:15px">${freeText(opts.given)}</p></section>`
             : ""}
@@ -415,11 +452,13 @@ export const editPage = (
     summary: { counts: Record<string, number>; lastViewAt: number | null };
     flash?: { kind: "ok" | "err"; text: string };
     transferUrl?: string;
+    /** Only right after activating, and only if never answered. */
+    offers?: Offers;
   }
 ) => {
   const { counts, lastViewAt } = opts.summary;
   const lastView = lastViewAt
-    ? new Date(lastViewAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })
+    ? new Date(lastViewAt).toLocaleString("en-IN", { timeZone: zone(tag.time_zone), dateStyle: "medium", timeStyle: "short" })
     : "Not scanned yet";
   const taps = (counts.call ?? 0) + (counts.whatsapp ?? 0) + (counts.email ?? 0) + (counts.emergency ?? 0);
   const active = tag.status === "active";
@@ -436,6 +475,7 @@ export const editPage = (
         </div>
       </div>
       ${flashBox(opts.flash)}
+      ${opts.offers ? offersCard(opts.offers, `/dashboard/${tag.id}`) : ""}
 
       <div class="two">
         <form class="stack" method="post" action="/dashboard/${tag.id}">
@@ -447,7 +487,7 @@ export const editPage = (
           ${canPay(tag)
             ? html`<section class="card stack"><div class="split"><h2>${freeState(tag) === "free" ? "Free period" : "Free period ended"}</h2>${freeState(tag) === "ended" ? html`<span class="pill wait">Paused</span>` : ""}</div>
                 <p style="font-size:15px">${freeText(tag)}</p>
-                <div class="actions"><a class="btn ${freeState(tag) === "free" ? "btn-line" : "btn-main"}" href="/dashboard/${tag.id}/pay">Pay ${rupees(tag.keep_price ?? 0)} once</a></div></section>`
+                <div class="actions"><a class="btn ${freeState(tag) === "free" ? "btn-line" : "btn-main"}" href="/dashboard/${tag.id}/pay">Pay ${money(tag.keep_price ?? 0, tag.keep_currency)} once</a></div></section>`
             : freeState(tag) === "paid"
               ? html`<section class="card stack"><div class="split"><h2>Paid</h2><span class="pill on">No end date</span></div><p class="muted">One-time payment received. There's nothing more to pay for this sticker.</p></section>`
               : ""}
@@ -505,7 +545,7 @@ export const acceptTransferPage = (user: User, tagId: string, token: string, sit
 // ---------------------------------------------------------------- pay to keep a free sticker
 
 export const payPage = (user: User, tag: Tag, opts: { siteOrigin: string; keyId: string }) => {
-  const price = rupees(tag.keep_price ?? 0);
+  const price = money(tag.keep_price ?? 0, tag.keep_currency);
   return shell(
     { title: "Keep your sticker", siteOrigin: opts.siteOrigin, user, payment: true },
     html`<div class="stack" style="max-width:560px;margin:0 auto">
@@ -543,7 +583,7 @@ export const payPage = (user: User, tag: Tag, opts: { siteOrigin: string; keyId:
               if (o.paid) { location.href = here + "?paid=1"; return; }
               if (!o.orderId) throw new Error(o.error);
               new window.Razorpay({
-                key: ${raw(JSON.stringify(opts.keyId))}, order_id: o.orderId, amount: o.amount, currency: "INR",
+                key: ${raw(JSON.stringify(opts.keyId))}, order_id: o.orderId, amount: o.amount, currency: o.currency,
                 name: "RichLifeTools", description: "Smart Parking Sticker, one-time payment",
                 prefill: { email: ${raw(JSON.stringify(user.email).replace(/</g, "\\u003c"))}, contact: ${raw(JSON.stringify(tag.phone))} },
                 theme: { color: "#4f46e5" },

@@ -7,10 +7,11 @@ import {
   TAG_MAX_QUANTITY,
   TAG_ORDER_CONTACT_KEY,
   TAG_ORDER_PROOF_KEY,
-  TAG_UNIT_PRICE,
   buildStickerForUrl,
+  formatMoney,
   tagDemoUrl,
   tagServiceReady,
+  useTagStore,
   type TagDesignTheme,
 } from "./tags";
 import { PARKING_ORDER_SUCCESS_ROUTE } from "../../utils/routes";
@@ -31,6 +32,8 @@ export function ParkingTagCheckout({ onBack }: { onBack: () => void }) {
   const [theme, setTheme] = useState<TagDesignTheme>("lime");
   const [delivery, setDelivery] = useState<"digital" | "physical">("digital");
   const [quantity, setQuantity] = useState(1);
+  const [country, setCountry] = useState<string>(); // undefined = wherever the visitor is
+  const { store, reload } = useTagStore(country);
   const [email, setEmail] = useState("");
   const [phoneCountry, setPhoneCountry] = useState<PhoneCountryCode>(() => getBrowserCountry());
   const [phone, setPhone] = useState("");
@@ -51,7 +54,16 @@ export function ParkingTagCheckout({ onBack }: { onBack: () => void }) {
 
   const dialCode = PHONE_COUNTRIES.find(([code]) => code === phoneCountry)?.[2] ?? "+91";
   const fullPhone = dialCode + phone.replace(/\D/g, "");
-  const total = TAG_UNIT_PRICE[delivery] * quantity;
+  const options = (["digital", "physical"] as const).filter((d) => store.products[d].on);
+  const forSale = options.length > 0;
+  const unitPrice = store.products[delivery].price;
+  const total = unitPrice * quantity;
+  const price = (amount: number) => formatMoney(amount, store.currency);
+
+  // A country may not sell what was picked before.
+  useEffect(() => {
+    if (!store.products[delivery].on) setDelivery(store.products.digital.on ? "digital" : store.products.physical.on ? "physical" : "digital");
+  }, [store, delivery]);
 
   const problems = useMemo(() => {
     const list: string[] = [];
@@ -77,7 +89,8 @@ export function ParkingTagCheckout({ onBack }: { onBack: () => void }) {
       deliveryType: delivery,
       quantity: String(quantity),
       design: TAG_DESIGNS.find((d) => d.theme === theme)?.label,
-      total: `₹${total}`,
+      total: price(total),
+      country: store.name,
       email: email.trim(),
       phone: fullPhone,
       shippingAddress:
@@ -101,7 +114,7 @@ export function ParkingTagCheckout({ onBack }: { onBack: () => void }) {
     }
     setError("");
     setBusy("opening");
-    trackMetaEvent("InitiateCheckout", { value: total, currency: "INR", content_name: "Smart Car Parking Sticker", content_type: "product" });
+    trackMetaEvent("InitiateCheckout", { value: total / 100, currency: store.currency, content_name: "Smart Car Parking Sticker", content_type: "product" });
 
     try {
       if (!(await tagServiceReady())) {
@@ -114,12 +127,16 @@ export function ParkingTagCheckout({ onBack }: { onBack: () => void }) {
           deliveryType: delivery,
           quantity,
           theme,
+          buyerCountry: store.country,
+          unitPrice,
+          currency: store.currency,
           email: email.trim(),
           phone: fullPhone,
           ...(delivery === "physical" ? { ...ship, country: "India" } : {}),
         }),
       });
       const order = await response.json();
+      if (response.status === 409) reload();
       if (!response.ok || !order?.orderId) throw new Error(order?.error || "Unable to start checkout.");
 
       await loadRazorpayCheckout();
@@ -144,7 +161,7 @@ export function ParkingTagCheckout({ onBack }: { onBack: () => void }) {
           // The order page sends this proof to the tag service, which re-checks it with Razorpay.
           sessionStorage.setItem(TAG_ORDER_PROOF_KEY, JSON.stringify(proof));
           sessionStorage.setItem(TAG_ORDER_CONTACT_KEY, JSON.stringify({ phone: fullPhone }));
-          trackMetaPurchase(proof.razorpay_payment_id || proof.razorpay_order_id, total);
+          trackMetaPurchase(proof.razorpay_payment_id || proof.razorpay_order_id, total / 100, store.currency);
           notifySupport(proof.razorpay_order_id, proof.razorpay_payment_id);
           navigate(`${PARKING_ORDER_SUCCESS_ROUTE}?tag_order=${encodeURIComponent(proof.razorpay_order_id)}`, { replace: true });
         },
@@ -209,8 +226,25 @@ export function ParkingTagCheckout({ onBack }: { onBack: () => void }) {
 
           <section className="rounded-3xl border border-[#e4e8f0] bg-white p-6 shadow-sm">
             <h2 className="text-lg font-bold text-[#0f1523]">2. How many, and how?</h2>
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              {(["digital", "physical"] as const).map((d) => (
+            {store.countries.length > 0 && (
+              <label className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[#6b7a99]">
+                Buying from
+                <select value={store.country} onChange={(e) => setCountry(e.target.value)} className="max-w-[220px] rounded-xl border border-[#dbe2ec] bg-white px-2 py-1.5 text-sm font-semibold text-[#0f1523]">
+                  {store.countries.map((c) => (
+                    <option key={c.code} value={c.code}>{c.name}</option>
+                  ))}
+                  {!store.countries.some((c) => c.code === store.country) && <option value={store.country}>{store.country ? store.name : "Another country"}</option>}
+                  {store.countries.some((c) => c.code === store.country) && <option value="">Another country</option>}
+                </select>
+              </label>
+            )}
+            {!forSale && (
+              <p className="mt-4 rounded-2xl bg-[#fff5df] p-4 text-sm leading-6 text-[#8a5a00]">
+                We don't sell stickers in {store.name} yet. <a className="font-semibold underline" href="/contact">Tell us you're interested</a>.
+              </p>
+            )}
+            <div className={`mt-4 grid gap-3 ${options.length > 1 ? "grid-cols-2" : ""}`}>
+              {options.map((d) => (
                 <button
                   key={d}
                   type="button"
@@ -219,7 +253,7 @@ export function ParkingTagCheckout({ onBack }: { onBack: () => void }) {
                 >
                   <div className="text-sm font-bold text-[#0f1523]">{d === "digital" ? "Download" : "Printed"}</div>
                   <div className="mt-1 text-xs text-[#6b7a99]">
-                    ₹{TAG_UNIT_PRICE[d]} each · {d === "digital" ? "print it yourself" : "posted in India"}
+                    {price(store.products[d].price)} each · {d === "digital" ? "print it yourself" : "posted in India"}
                   </div>
                 </button>
               ))}
@@ -275,18 +309,18 @@ export function ParkingTagCheckout({ onBack }: { onBack: () => void }) {
             </div>
 
             <div className="mt-6 flex items-center justify-between border-t border-[#e4e8f0] pt-5">
-              <span className="text-sm text-[#6b7a99]">{quantity} × ₹{TAG_UNIT_PRICE[delivery]}</span>
-              <span className="text-2xl font-bold text-[#0f1523]">₹{total}</span>
+              <span className="text-sm text-[#6b7a99]">{quantity} × {price(unitPrice)}</span>
+              <span className="text-2xl font-bold text-[#0f1523]">{price(total)}</span>
             </div>
             {error && <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
             <button
               type="button"
               onClick={pay}
-              disabled={busy !== ""}
+              disabled={busy !== "" || !forSale}
               className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[#00b968] px-6 py-4 text-base font-bold text-white transition hover:bg-[#00a85a] disabled:opacity-60 cursor-pointer"
             >
               {busy ? <Loader2 size={18} className="animate-spin" /> : null}
-              {busy === "confirming" ? "Confirming payment…" : busy === "opening" ? "Opening payment…" : `Pay ₹${total}`}
+              {busy === "confirming" ? "Confirming payment…" : busy === "opening" ? "Opening payment…" : forSale ? `Pay ${price(total)}` : "Not available here yet"}
             </button>
             <p className="mt-3 flex items-center justify-center gap-1.5 text-xs text-[#8b95aa]"><ShieldCheck size={14} /> Secure payment by Razorpay</p>
           </section>

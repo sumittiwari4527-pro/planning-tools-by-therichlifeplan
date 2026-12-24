@@ -19,11 +19,24 @@ declare global {
 }
 
 /**
+ * European law needs a yes before advertising trackers run. We don't load the Pixel there at all, so
+ * nobody has to answer a cookie banner. Uses the device's time zone, which is known before any request.
+ */
+const inEurope = () => {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return /^(Europe\/(?!Moscow|Minsk|Istanbul|Kaliningrad|Samara|Volgograd|Saratov|Astrakhan|Ulyanovsk|Kirov)|Arctic\/|Atlantic\/(Reykjavik|Canary|Madeira|Azores|Faroe)|Asia\/(Nicosia|Famagusta)|Africa\/Ceuta|GB$|Eire$|(CET|MET|EET|WET)$)/.test(zone);
+  } catch {
+    return false;
+  }
+};
+
+/**
  * Initializes the browser Pixel once. The Pixel ID is public and must be
  * supplied as VITE_META_PIXEL_ID at Vite build time.
  */
 export const initMetaPixel = () => {
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined" || inEurope()) return;
 
   if (!META_PIXEL_ID) {
     if (!missingIdWarningShown) {
@@ -88,8 +101,8 @@ export const trackMetaEvent = (
   }
 };
 
-/** `value` is the full amount paid, in rupees. */
-export const trackMetaPurchase = (orderId: string, value: number) => {
+/** `value` is the full amount paid, e.g. 99 for ₹99. */
+export const trackMetaPurchase = (orderId: string, value: number, currency = "INR") => {
   if (typeof window === "undefined" || !orderId.trim()) return;
 
   const key = `richlifetools_meta_purchase_${orderId}`;
@@ -103,7 +116,7 @@ export const trackMetaPurchase = (orderId: string, value: number) => {
     "Purchase",
     {
       value,
-      currency: "INR",
+      currency,
       content_name: "Smart Car Parking Sticker",
       content_type: "product",
     },

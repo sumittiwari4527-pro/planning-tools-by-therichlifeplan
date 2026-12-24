@@ -1,8 +1,10 @@
 // The only file that talks to D1. Moving to another database means rewriting this file.
+import type { Consent, ConsentState, Channel } from "./consent";
 import type { Terms } from "./free-period";
+import { DEFAULT_MARKETS, PRODUCT_IDS, type Market } from "./markets";
 import { now, randomId } from "./util";
 
-export type User = { id: string; google_sub: string; email: string; name: string | null };
+export type User = { id: string; google_sub: string; email: string; name: string | null; /** Missing until migration 0004 has run. */ country?: string };
 
 export type TagStatus = "unactivated" | "active" | "disabled";
 
@@ -33,6 +35,10 @@ export type Tag = {
   free_until?: number | null;
   keep_price?: number;
   paid_at?: number | null;
+  /** Missing until migration 0004 has run. */
+  keep_currency?: string;
+  country?: string;
+  time_zone?: string;
   created_at: number;
   updated_at: number;
 };
@@ -64,7 +70,11 @@ export type Order = {
   created_at: number;
 };
 
-export type TagPayment = { tag_id: string; order_id: string; amount: number; payment_id: string | null; created_at: number; paid_at: number | null };
+export type TagPayment = { tag_id: string; order_id: string; amount: number; payment_id: string | null; created_at: number; paid_at: number | null; currency?: string };
+
+/** Set for orders placed since countries were added. */
+export type OrderPlace = { country: string; currency: string; amount_inr: number | null };
+const missingSchema = (error: unknown) => /no such (table|column)/i.test(String(error));
 
 export type OrderSummary = Order & { total: number; set_up: number };
 
@@ -143,7 +153,7 @@ export const createDb = (db: D1Database) => ({
    * Records a paid order once and creates its stickers (digital orders only; printed orders
    * are posted from stock). Safe to call again for the same order: returns what exists.
    */
-  async createOrder(order: Omit<Order, "created_at">, emails: string[], stickerCount: number) {
+  async createOrder(order: Omit<Order, "created_at">, emails: string[], stickerCount: number, place: OrderPlace) {
     const ts = now();
     const statements = [
       db
@@ -162,6 +172,11 @@ export const createDb = (db: D1Database) => ({
       ),
     ];
 
+    const where = db.prepare("UPDATE orders SET country = ?, currency = ?, amount_inr = ? WHERE id = ?").bind(place.country, place.currency, place.amount_inr, order.id);
+    // Foreign currency must be saved with the order. Rupee orders also work before migration 0004.
+    const inRupees = place.currency === "INR";
+    if (!inRupees) statements.push(where);
+
     if (!(await this.getOrder(order.id))) {
       try {
         // One batch = one transaction: the order and all its stickers are saved together, or nothing is.
@@ -170,6 +185,7 @@ export const createDb = (db: D1Database) => ({
         // A parallel request may have saved the same order a moment earlier; that's fine.
         if (!(await this.getOrder(order.id))) throw error;
       }
+      if (inRupees) await where.run().catch((error) => { if (!missingSchema(error)) console.error("Order country not saved", order.id, error); });
     }
 
     return { order: (await this.getOrder(order.id))!, tags: await this.orderTags(order.id) };
@@ -187,7 +203,8 @@ export const createDb = (db: D1Database) => ({
   async pendingTagsForEmail(email: string) {
     const { results } = await db
       .prepare(
-        `SELECT tags.* FROM tags JOIN order_emails ON order_emails.order_id = tags.order_id
+        // CROSS JOIN keeps SQLite starting from this person's orders instead of every unused sticker.
+        `SELECT tags.* FROM order_emails CROSS JOIN tags ON tags.order_id = order_emails.order_id
          WHERE order_emails.email = ? AND tags.status = 'unactivated' AND tags.owner_id IS NULL
          ORDER BY tags.created_at DESC`
       )
@@ -201,7 +218,7 @@ export const createDb = (db: D1Database) => ({
     const { results } = await db
       .prepare(
         `SELECT orders.*, COUNT(tags.id) AS total, SUM(tags.status != 'unactivated') AS set_up
-         FROM orders JOIN order_emails ON order_emails.order_id = orders.id
+         FROM order_emails CROSS JOIN orders ON orders.id = order_emails.order_id
          LEFT JOIN tags ON tags.order_id = orders.id
          WHERE order_emails.email = ?
          GROUP BY orders.id ORDER BY orders.created_at DESC`
@@ -252,7 +269,7 @@ export const createDb = (db: D1Database) => ({
     const result = await db
       .prepare(
         `UPDATE tags SET owner_id = ?, updated_at = ?
-         WHERE owner_id IS NULL AND status != 'unactivated'
+         WHERE +owner_id IS NULL AND status != 'unactivated' -- the + stops it reading every sticker without an owner
            AND order_id IN (SELECT order_id FROM order_emails WHERE email = ?)`
       )
       .bind(ownerId, now(), email.toLowerCase())
@@ -276,23 +293,23 @@ export const createDb = (db: D1Database) => ({
   /** The offer on a sticker nobody has activated yet, or null if it has no end date. */
   async freeTerms(tag: Tag): Promise<Terms | null> {
     if (!tag.batch_id || tag.free_until || tag.paid_at) return null;
-    const batch = await db.prepare("SELECT * FROM batches WHERE id = ?").bind(tag.batch_id).first<{ free_months?: number; keep_price?: number }>();
-    return batch?.free_months && batch.keep_price ? { months: batch.free_months, price: batch.keep_price } : null;
+    const batch = await db.prepare("SELECT * FROM batches WHERE id = ?").bind(tag.batch_id).first<{ free_months?: number; keep_price?: number; keep_currency?: string }>();
+    return batch?.free_months && batch.keep_price ? { months: batch.free_months, price: batch.keep_price, currency: batch.keep_currency ?? "INR" } : null;
   },
 
   /**
    * Atomically sets up a sticker. Fails if someone else set it up first, or if it now belongs to
    * someone else. ownerId is null when the buyer sets it up on the order page without signing in.
    */
-  async activateTag(tagId: string, ownerId: string | null, d: TagDetails, free?: { until: number; price: number }) {
+  async activateTag(tagId: string, ownerId: string | null, d: TagDetails, free?: { until: number; price: number; currency: string }) {
     const ts = now();
     const result = await db
       .prepare(
         `UPDATE tags SET ${DETAIL_COLUMNS}, owner_id = COALESCE(?, owner_id), status = 'active',
-           token_version = token_version + 1, activated_at = ?, updated_at = ?${free ? ", free_until = ?, keep_price = ?" : ""}
+           token_version = token_version + 1, activated_at = ?, updated_at = ?${free ? `, free_until = ?, keep_price = ?${free.currency === "INR" ? "" : ", keep_currency = ?"}` : ""}
          WHERE id = ? AND status = 'unactivated' AND (owner_id IS NULL OR owner_id = ?)`
       )
-      .bind(...detailValues(d), ownerId, ts, ts, ...(free ? [free.until, free.price] : []), tagId, ownerId)
+      .bind(...detailValues(d), ownerId, ts, ts, ...(free ? [free.until, free.price, ...(free.currency === "INR" ? [] : [free.currency])] : []), tagId, ownerId)
       .run();
     return result.meta.changes === 1;
   },
@@ -353,23 +370,89 @@ export const createDb = (db: D1Database) => ({
     }
   },
   /** Saves the order for a sticker. If two taps race, the first one wins and both get the same order. */
-  async saveTagOrder(tagId: string, orderId: string, amount: number, replaces?: string) {
+  async saveTagOrder(tagId: string, orderId: string, amount: number, currency: string, replaces?: string) {
     await db
       .prepare(
-        `INSERT INTO tag_payments (tag_id, order_id, amount, created_at) VALUES (?1, ?2, ?3, ?4)
+        `INSERT INTO tag_payments (tag_id, order_id, amount, created_at${currency === "INR" ? "" : ", currency"}) VALUES (?1, ?2, ?3, ?4${currency === "INR" ? "" : ", ?6"})
          ON CONFLICT (tag_id) DO UPDATE SET order_id = ?2, amount = ?3, created_at = ?4 WHERE paid_at IS NULL AND order_id = ?5`
       )
-      .bind(tagId, orderId, amount, now(), replaces ?? "")
+      .bind(tagId, orderId, amount, now(), replaces ?? "", ...(currency === "INR" ? [] : [currency]))
       .run();
     return (await this.tagPayment(tagId))!;
   },
   /** Safe to call more than once for the same payment. */
-  async markTagPaid(p: TagPayment, paymentId: string) {
+  async markTagPaid(p: TagPayment, paymentId: string, amountInr: number | null) {
     const ts = now();
     await db.batch([
       db.prepare("UPDATE tag_payments SET payment_id = ?, paid_at = ? WHERE order_id = ? AND paid_at IS NULL").bind(paymentId, ts, p.order_id),
       db.prepare("UPDATE tags SET paid_at = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL").bind(ts, ts, p.tag_id),
+      ...((p.currency ?? "INR") === "INR" ? [] : [db.prepare("UPDATE tag_payments SET amount_inr = ? WHERE order_id = ?").bind(amountInr, p.order_id)]),
     ]);
+  },
+
+  // ---------- countries ----------
+  async listMarkets(): Promise<Market[]> {
+    try {
+      const [m, p] = await db.batch([db.prepare("SELECT * FROM markets"), db.prepare("SELECT * FROM market_products")]);
+      const products = p.results as { country: string; product: string; enabled: number; price: number }[];
+      return (m.results as { country: string; currency: string }[]).map((row) => ({
+        country: row.country,
+        currency: row.currency,
+        products: Object.fromEntries(
+          PRODUCT_IDS.map((id) => {
+            const found = products.find((x) => x.country === row.country && x.product === id);
+            return [id, { on: !!found?.enabled && found.price > 0, price: found?.price ?? 0 }];
+          })
+        ) as Market["products"],
+      }));
+    } catch (error) {
+      if (missingSchema(error)) return DEFAULT_MARKETS;
+      throw error;
+    }
+  },
+  /** Best effort: a missing country or time zone never stops an activation. */
+  async rememberPlace(at: { userId?: string; tagId?: string }, country: string, timeZone: string) {
+    try {
+      if (at.tagId) await db.prepare("UPDATE tags SET country = ?, time_zone = ? WHERE id = ?").bind(country, timeZone, at.tagId).run();
+      if (at.userId && country) await db.prepare("UPDATE users SET country = ? WHERE id = ? AND country = ''").bind(country, at.userId).run();
+    } catch (error) {
+      if (!missingSchema(error)) console.error("Country not saved", error);
+    }
+  },
+
+  // ---------- permission to send offers ----------
+  async consentState(userId: string): Promise<ConsentState | null> {
+    try {
+      const { results } = await db
+        .prepare("SELECT * FROM consents WHERE id IN (SELECT MAX(id) FROM consents WHERE user_id = ? GROUP BY channel)")
+        .bind(userId)
+        .all<Consent>();
+      return Object.fromEntries(results.map((r) => [r.channel, r]));
+    } catch (error) {
+      if (missingSchema(error)) return null;
+      throw error;
+    }
+  },
+  async addConsents(userId: string, answers: { channel: Channel; granted: boolean; address: string; wording: string }[], source: string, country: string) {
+    if (!answers.length) return;
+    await db.batch(
+      answers.map((a) =>
+        db
+          .prepare("INSERT INTO consents (user_id, channel, granted, address, wording, source, country, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+          .bind(userId, a.channel, a.granted ? 1 : 0, a.address, a.wording, source, country, now())
+      )
+    );
+  },
+  async userExists(id: string) {
+    return !!(await db.prepare("SELECT 1 FROM users WHERE id = ?").bind(id).first());
+  },
+  /** The newest number with a country code on this person's own stickers. */
+  async ownPhone(userId: string) {
+    const row = await db
+      .prepare("SELECT CASE WHEN whatsapp_phone LIKE '+%' THEN whatsapp_phone ELSE phone END AS phone FROM tags WHERE owner_id = ? AND (whatsapp_phone LIKE '+%' OR phone LIKE '+%') ORDER BY updated_at DESC LIMIT 1")
+      .bind(userId)
+      .first<{ phone: string }>();
+    return row?.phone ?? "";
   },
 
   // ---------- scans ----------
