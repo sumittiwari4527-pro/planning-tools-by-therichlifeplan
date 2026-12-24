@@ -37,6 +37,7 @@ export const startApp = async () => {
   const db = makeDb();
   const orders = {};
   const emails = [];
+  const refunds = [];
   const mail = { down: false };
   const payments = {};
   let n = 0;
@@ -44,7 +45,7 @@ export const startApp = async () => {
     let body = "";
     req.on("data", (d) => (body += d));
     req.on("end", () => {
-      const [, kind, id, sub] = req.url.split("/");
+      const [, kind, id, sub] = req.url.split("?")[0].split("/");
       const send = (code, value) => res.writeHead(code, { "Content-Type": "application/json" }).end(JSON.stringify(value));
       if (kind === "emails") {
         if (mail.down) return send(500, { message: "down" });
@@ -58,6 +59,7 @@ export const startApp = async () => {
         orders[order.id] = order;
         return send(200, order);
       }
+      if (kind === "refunds") return send(200, { items: refunds });
       if (kind === "orders" && sub === "payments") return send(200, { items: Object.values(payments).filter((p) => p.order_id === id) });
       const found = (kind === "orders" ? orders : payments)[id];
       return send(found ? 200 : 404, found ?? {});
@@ -109,6 +111,14 @@ export const startApp = async () => {
   };
   return {
     db, orders, person, pay, emails, mail,
+    /** A refund made in the Razorpay dashboard. */
+    refund(proof, amount, status = "processed") {
+      const payment = payments[proof.razorpay_payment_id];
+      if ((amount ?? payment.amount) >= payment.amount) payment.status = "refunded";
+      const refund = { id: `rfnd_T${++n}`, payment_id: payment.id, amount: amount ?? payment.amount, currency: payment.currency, status, created_at: Math.floor(Date.now() / 1000) };
+      refunds.push(refund);
+      return refund;
+    },
     /** Runs the hourly job now. */
     hourly: () => fetch(`${BASE}/__scheduled?cron=7+*+*+*+*`).then((r) => r.text()),
     order(amount, currency, notes) {

@@ -1,7 +1,7 @@
 import { html, raw } from "hono/html";
 import type { OrderSummary, Tag, TagDetails, User } from "./db";
 import { CONSENT_NOTE, CONSENT_QUESTION, consentLabel, type ConsentState } from "./consent";
-import { canPay, EXTRA_DAYS, freeState, freeUntil, lastExtraDay, lastFreeDay, money, monthsText, zone, type Terms } from "./free-period";
+import { canPay, EXTRA_DAYS, freeState, freeUntil, isPaused, lastExtraDay, lastFreeDay, money, monthsText, zone, type Terms } from "./free-period";
 import { ICON } from "./views";
 
 /**
@@ -242,6 +242,8 @@ const freeText = (t: Tag) => {
       return `Your free period has ended. Pay ${price} once by ${lastExtraDay(t.free_until!, t.time_zone)} to keep your contact buttons on.`;
     case "ended":
       return `Your free period has ended, so Call, WhatsApp and Email are paused.${t.emergency_enabled ? " Your emergency contact still works." : ""} Pay ${price} once to turn them back on.`;
+    case "refunded":
+      return `Your payment was refunded, so Call, WhatsApp and Email are paused.${t.emergency_enabled ? " Your emergency contact still works." : ""} Pay ${price} once to turn them back on.`;
     default:
       return "";
   }
@@ -263,7 +265,7 @@ const stickerCard = (t: Tag, siteOrigin: string) => {
     t.emergency_enabled ? "Emergency contact" : "",
   ].filter(Boolean);
   return html`<article class="card tag-card">
-    <div class="split"><span class="plate">${t.vehicle_no || "No number"}</span>${freeState(t) === "ended" && active ? html`<span class="pill wait">Paused</span>` : html`<span class="pill ${active ? "on" : "off"}">${active ? "Active" : "Turned off"}</span>`}</div>
+    <div class="split"><span class="plate">${t.vehicle_no || "No number"}</span>${isPaused(t) && active ? html`<span class="pill wait">Paused</span>` : html`<span class="pill ${active ? "on" : "off"}">${active ? "Active" : "Turned off"}</span>`}</div>
     <div class="chips">${options.length ? options.map((o) => html`<span class="chip">${o}</span>`) : html`<span class="chip">No contact option turned on</span>`}</div>
     <p class="muted">Sticker <code>${t.id}</code></p>
     ${canPay(t) ? html`<p style="font-size:14px">${freeText(t)}</p>` : ""}
@@ -485,7 +487,7 @@ export const editPage = (
 
         <aside class="stack">
           ${canPay(tag)
-            ? html`<section class="card stack"><div class="split"><h2>${freeState(tag) === "free" ? "Free period" : "Free period ended"}</h2>${freeState(tag) === "ended" ? html`<span class="pill wait">Paused</span>` : ""}</div>
+            ? html`<section class="card stack"><div class="split"><h2>${freeState(tag) === "free" ? "Free period" : freeState(tag) === "refunded" ? "Payment refunded" : "Free period ended"}</h2>${isPaused(tag) ? html`<span class="pill wait">Paused</span>` : ""}</div>
                 <p style="font-size:15px">${freeText(tag)}</p>
                 <div class="actions"><a class="btn ${freeState(tag) === "free" ? "btn-line" : "btn-main"}" href="/dashboard/${tag.id}/pay">Pay ${money(tag.keep_price ?? 0, tag.keep_currency)} once</a></div></section>`
             : freeState(tag) === "paid"

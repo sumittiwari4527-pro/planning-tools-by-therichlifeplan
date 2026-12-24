@@ -12,7 +12,7 @@ export function RefundPolicyPage() {
           <h1 className="text-4xl sm:text-5xl font-bold tracking-tight mb-4" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>
             Refund & Cancellation Policy
           </h1>
-          <p className="text-[#c4cad9]">Last updated: 6 October 2026</p>
+          <p className="text-[#c4cad9]">Last updated: 24 December 2026</p>
         </div>
       </section>
 
@@ -35,6 +35,7 @@ export function RefundPolicyPage() {
               <li>a refund or other remedy is required by applicable consumer law.</li>
             </ul>
             <p>Because Smart Parking Stickers may be personalized or produced specifically for an order, we do not offer discretionary cancellation for a change of mind. If you provide incorrect name, phone, email, vehicle, delivery, or other order information, we are not responsible for resulting personalization or delivery errors, except where applicable law requires otherwise.</p>
+            <p>When we refund a sticker payment in full, that sticker's Call, WhatsApp and Email options are paused and its unused stickers can no longer be set up. An emergency contact you have turned on stays available. You can pay again to turn the sticker back on.</p>
           </section>
 
           <section>

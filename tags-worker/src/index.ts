@@ -19,9 +19,10 @@ import admin, { adminAccess } from "./admin";
 import { createDb, SCAN_ACTIONS, type Db, type ScanAction, type Tag, type TagDetails, type TagPayment, type User } from "./db";
 import type { Env } from "./env";
 import { CHANNELS, consentWording } from "./consent";
-import { canPay, freeState, freeUntil } from "./free-period";
+import { canPay, freeUntil, isPaused } from "./free-period";
 import { geo } from "./geo";
 import { sendReminders } from "./reminders";
+import { applyRefunds, checkRefunds } from "./refunds";
 import { countryName, ELSEWHERE, emergencyNumber, isCountry, marketFor, PRODUCT_IDS } from "./markets";
 import { checkPaymentSignature, createKeepOrder, findKeepPayment, loadPaidTagOrder, NotATagOrder, NotFoundAtRazorpay, verifyTagOrderPayment, type VerifiedTagOrder } from "./razorpay";
 import {
@@ -133,6 +134,7 @@ app.get(`/:id{${TAG_ID_PATTERN}}`, async (c) => {
     return c.html(messagePage(c, "Sticker not found", "This QR code isn't linked to a Smart Parking Sticker."), 404);
   }
   if (tag.blocked_at) return c.html(messagePage(c, "This sticker isn't in use", "It has been turned off. If you bought it, please contact the seller or RichLifeTools support."), 410);
+  if (tag.status === "unactivated" && tag.refunded_at) return c.html(messagePage(c, "This sticker isn't in use", "Its order was refunded, so it can't be set up."), 410);
   if (tag.status === "unactivated") return c.html(notActivatedPage(tag.id, c.env.ACCOUNT_ORIGIN, await db(c).freeTerms(tag)));
   if (tag.status !== "active") {
     return c.html(
@@ -141,7 +143,7 @@ app.get(`/:id{${TAG_ID_PATTERN}}`, async (c) => {
     );
   }
   c.executionCtx.waitUntil(db(c).logScan(tag.id, "view").catch(() => {}));
-  return c.html(scanPage(tag, c.env.SITE_ORIGIN, { paused: freeState(tag) === "ended" ? `${c.env.ACCOUNT_ORIGIN}/dashboard/${tag.id}/pay` : undefined, emergency: emergencyNumber(geo(c).country) }));
+  return c.html(scanPage(tag, c.env.SITE_ORIGIN, { paused: isPaused(tag) ? `${c.env.ACCOUNT_ORIGIN}/dashboard/${tag.id}/pay` : undefined, emergency: emergencyNumber(geo(c).country) }));
 });
 
 // Taps on the scan page buttons (sent with navigator.sendBeacon). No personal data stored.
@@ -259,6 +261,16 @@ app.post("/api/razorpay/webhook", async (c) => {
   } catch {
     return c.json({ error: "Invalid request." }, 400);
   }
+  const refund = event?.payload?.refund?.entity;
+  if (event?.event === "refund.processed" && refund?.id) {
+    try {
+      await applyRefunds(c.env.DB, [refund]);
+      return c.json({ ok: true });
+    } catch (error) {
+      console.error("Webhook refund failed", refund.id, error);
+      return c.json({ error: "Couldn't save this refund yet." }, 500);
+    }
+  }
   const payment = event?.payload?.payment?.entity;
   if (!["payment.captured", "order.paid"].includes(event?.event) || !payment?.id || !payment?.order_id) {
     return c.json({ ignored: true });
@@ -342,6 +354,7 @@ app.post("/api/orders/setup", async (c) => {
     return c.json({ error: "This sticker isn't part of your order." }, 404);
   }
   if (tag.blocked_at) return c.json({ error: "This sticker has been turned off. Please contact support." }, 409);
+  if (tag.refunded_at) return c.json({ error: "This order was refunded, so its stickers can't be set up." }, 409);
   if (tag.status !== "unactivated") return c.json({ error: "This sticker is already set up." }, 409);
   if (tag.owner_id) return c.json({ error: "This sticker has been given to someone else." }, 409);
 
@@ -471,6 +484,10 @@ const activationGate = async (c: Ctx, user: User, token: string) => {
   if (tag.blocked_at) {
     return { tag: null, page: c.html(messagePage(c, "This sticker can't be activated", "It has been turned off. Please contact the seller or RichLifeTools support with a photo of the sticker."), 410) };
   }
+  // A sticker handed to a new owner can still be set up, then paid for. Unused ones from a refunded order can't.
+  if (tag.refunded_at && tag.status === "unactivated" && !tag.owner_id) {
+    return { tag: null, page: c.html(messagePage(c, "This order was refunded", "Its unused stickers can't be set up. You can buy a new one on our website.", { href: `${c.env.SITE_ORIGIN}/products/smart-parking-sticker`, label: "Get a sticker" }), 410) };
+  }
   if (tag.owner_id === user.id && tag.status !== "unactivated") return { tag: null, page: c.redirect(`/dashboard/${tag.id}`) };
   if (tag.status !== "unactivated") {
     return {
@@ -549,11 +566,13 @@ app.get("/dashboard", async (c) => {
   const d = db(c);
   await d.adoptOrderStickers(user.id, user.email);
   if (user.country === "") c.executionCtx.waitUntil(d.rememberPlace({ userId: user.id }, geo(c).country, ""));
-  const [tags, pendingTags, orders] = await Promise.all([
+  const [tags, allPending, allOrders] = await Promise.all([
     d.listOwnerTags(user.id),
     d.pendingTagsForEmail(user.email),
     d.ordersForEmail(user.email),
   ]);
+  const pendingTags = allPending.filter((t) => !t.refunded_at);
+  const orders = allOrders.filter((o) => !o.refunded);
   const bulkOrders = orders.filter((o) => o.delivery === "digital" && o.quantity >= 6);
   const printedOrders = orders.filter((o) => o.delivery === "physical");
   const bulkIds = new Set(bulkOrders.map((o) => o.id));
@@ -845,6 +864,9 @@ export default {
   fetch: app.fetch,
   /** Hourly, see "triggers" in wrangler.jsonc. */
   async scheduled(_event: unknown, env: Env["Bindings"]) {
+    // Refunds first, so nobody is reminded about a payment they've had back. One failing doesn't stop the other.
+    const refunds = await checkRefunds(env).catch((error) => void console.error("Refund check failed", error));
+    if (refunds?.found) console.log("Refunds", refunds);
     const result = await sendReminders(env);
     if (result.sent || result.failed) console.log("Reminders", result);
   },

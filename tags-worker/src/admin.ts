@@ -15,6 +15,7 @@ import { countryName, CURRENCIES, canSell, DEFAULT_MARKETS, ELSEWHERE, isCountry
 import { createDb, type User } from "./db";
 import type { Bindings, Env } from "./env";
 import { money as showMoney, rupees } from "./free-period";
+import { checkRefunds } from "./refunds";
 import { remindersReady } from "./reminders";
 import { cleanEmail, cleanPhone, cleanText, TAG_ID_PATTERN, unsubscribeToken } from "./util";
 
@@ -71,6 +72,8 @@ const DONE: Record<string, string> = {
   deleted: "Batch deleted.",
   country: "Saved. The website uses this straight away.",
   uncountry: "Removed. That country now follows Everywhere else.",
+  refunds: "New refunds found. Sales and stickers are updated.",
+  norefunds: "Checked with Razorpay. No new refunds.",
   saved: "Saved.",
   paid: "Payment added.",
   cancelled: "Payment cancelled.",
@@ -140,8 +143,8 @@ const readBatch = (f: BatchForm, money: boolean, channel: string) => {
 // ---------------------------------------------------------------- overview
 
 admin.get("/", async (c) => {
-  const [totals, batches, reminders] = await Promise.all([adb(c).totals(monthStart()), adb(c).listBatches(), adb(c).reminderHealth()]);
-  return c.html(adminHomePage(view(c), totals, batches, { ...reminders, ready: remindersReady(c.env) }));
+  const [totals, batches, reminders, refunded] = await Promise.all([adb(c).totals(monthStart()), adb(c).listBatches(), adb(c).reminderHealth(), adb(c).refundTotal()]);
+  return c.html(adminHomePage(view(c), totals, batches, { ...reminders, ready: remindersReady(c.env) }, refunded));
 });
 
 // ---------------------------------------------------------------- batches
@@ -340,8 +343,20 @@ admin.get("/customers/:key", need("team"), async (c) => {
 
 admin.get("/orders", need("money"), async (c) => {
   const pageNo = whole(c.req.query("page"), 1, 9999) ?? 1;
-  const rows = await adb(c).listOrders(31, (pageNo - 1) * 30);
-  return c.html(ordersPage(view(c), rows.slice(0, 30), pageNo, rows.length > 30));
+  const [rows, refunds] = await Promise.all([adb(c).listOrders(31, (pageNo - 1) * 30), adb(c).listRefunds()]);
+  return c.html(ordersPage(view(c), rows.slice(0, 30), refunds, pageNo, rows.length > 30));
+});
+/** Runs the hourly check now. */
+admin.post("/refunds/check", need("money"), async (c) => {
+  try {
+    const { found, paused } = await checkRefunds(c.env);
+    if (found) await log(c, `Found ${found} refund${found === 1 ? "" : "s"} in Razorpay, paused ${paused} sticker${paused === 1 ? "" : "s"}`);
+    return c.redirect(`/admin/orders?done=${found ? "refunds" : "norefunds"}`);
+  } catch (error) {
+    if (/no such (table|column)/i.test(String(error))) throw error;
+    console.error("Refund check failed", error);
+    return c.html(message(c, "Couldn't check Razorpay", "Please try again in a moment. It's also checked every hour.", "/admin/orders", "Website orders"), 502);
+  }
 });
 admin.get("/stickers", async (c) => {
   // A pasted link works too: only the last part is the ID.

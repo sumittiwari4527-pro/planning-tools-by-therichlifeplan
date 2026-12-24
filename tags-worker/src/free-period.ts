@@ -41,13 +41,16 @@ export const freeUntil = (from: number, months: number, timeZone?: string | null
   return midnight(d.year, d.month + months, Math.min(d.day, lastDay) + 1, tz);
 };
 
-export type FreeState = "none" | "paid" | "free" | "extra" | "ended";
-export const freeState = (t: Pick<Tag, "free_until" | "paid_at">, at = Date.now()): FreeState => {
+export type FreeState = "none" | "paid" | "free" | "extra" | "ended" | "refunded";
+export const freeState = (t: Pick<Tag, "free_until" | "paid_at" | "refunded_at">, at = Date.now()): FreeState => {
+  if (t.refunded_at) return "refunded";
   if (t.paid_at) return "paid";
   if (!t.free_until) return "none";
   return at < t.free_until ? "free" : at < t.free_until + EXTRA_DAYS * DAY ? "extra" : "ended";
 };
-export const canPay = (t: Pick<Tag, "free_until" | "paid_at">) => ["free", "extra", "ended"].includes(freeState(t));
+/** Only the emergency contact stays on the scan page. */
+export const isPaused = (t: Pick<Tag, "free_until" | "paid_at" | "refunded_at">) => ["ended", "refunded"].includes(freeState(t));
+export const canPay = (t: Pick<Tag, "free_until" | "paid_at" | "refunded_at">) => ["free", "extra", "ended", "refunded"].includes(freeState(t));
 
 const showDate = (ms: number, tz?: string | null) => new Date(ms).toLocaleDateString("en-IN", { timeZone: zone(tz), day: "numeric", month: "long", year: "numeric" });
 /** Last day of the free period, and last day before contact buttons pause. */

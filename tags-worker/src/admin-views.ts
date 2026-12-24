@@ -1,10 +1,10 @@
 import { html, raw } from "hono/html";
 import { flashBox, shell } from "./account-views";
-import { saleRule, type AdminOrder, type AdminTag, type BatchStats, type Customer, type CustomerFilter, type CustomerTag, type KeepPayment, type Payment, type Staff } from "./admin-db";
+import { saleRule, type AdminOrder, type AdminTag, type BatchStats, type Customer, type CustomerFilter, type Refund, type CustomerTag, type KeepPayment, type Payment, type Staff } from "./admin-db";
 import type { User } from "./db";
 import { whatsappDigits } from "./util";
 import type { Consent } from "./consent";
-import { freeState, lastExtraDay, lastFreeDay, money as cash, monthsText, rupees } from "./free-period";
+import { freeState, isPaused, lastExtraDay, lastFreeDay, money as cash, monthsText, rupees } from "./free-period";
 import { allCountries, canSell, countryName, CURRENCIES, ELSEWHERE, EUROPE, PRODUCT_IDS, PRODUCTS, type Market } from "./markets";
 
 export type Access = { role: "owner" | "admin" | "manager"; create: boolean; money: boolean; stickers: boolean; team: boolean };
@@ -26,6 +26,8 @@ const RULE_TEXT = {
 };
 const THEMES = [["lime", "Lime"], ["white", "White"], ["green", "Green"], ["bike", "Bike"]];
 
+const refundPill = (o: { refund_state: number | null; refunded_inr: number }) =>
+  o.refund_state === null ? "" : html`<br /><span class="pill wait">${o.refund_state ? "Refunded" : `${rupees(o.refunded_inr)} refunded`}</span>`;
 /** "$4.99 (₹415)" for foreign orders, "₹99" for the rest. */
 const paidText = (o: { amount: number; currency: string; amount_inr: number | null }) => cash(o.amount, o.currency) + (o.currency === "INR" ? "" : o.amount_inr ? ` (${rupees(o.amount_inr)})` : " (₹ value unknown)");
 const plain = (paise: number) => (paise ? String(paise / 100) : "");
@@ -92,7 +94,7 @@ const batchRow = (b: BatchStats, money: boolean) => {
 
 export type Totals = { tags: Record<string, number>; orders: Record<string, number>; receivedMonth: number; kept: Record<string, number> };
 
-export const adminHomePage = (p: Page, t: Totals, batches: BatchStats[], r: { ready: boolean; on_free: number; sent_30: number; failing: number }) => {
+export const adminHomePage = (p: Page, t: Totals, batches: BatchStats[], r: { ready: boolean; on_free: number; sent_30: number; failing: number }, refunded = 0) => {
   const money = p.access.money;
   const batchSales = batches.reduce((n, b) => n + b.earned, 0);
   const due = batches.reduce((n, b) => n + Math.max(0, b.due), 0);
@@ -127,7 +129,7 @@ export const adminHomePage = (p: Page, t: Totals, batches: BatchStats[], r: { re
     <section class="stack"><div class="split"><h2>Latest batches</h2>${batches.length > 5 ? html`<a class="btn-text" href="/admin/batches">See all ${batches.length}</a>` : ""}</div>
       ${batches.length ? html`<div class="rows">${batches.slice(0, 5).map((b) => batchRow(b, money))}</div>` : html`<div class="card empty"><h3>No batches yet</h3><p class="muted">Create stickers for Amazon, a shop, a society or to give away. No payment needed.</p></div>`}
     </section>
-    ${money ? html`<p class="muted">Website sales are the amounts paid at checkout. Razorpay fees and refunds aren't subtracted.</p>` : ""}`);
+    ${money ? html`<p class="muted">Website sales are the amounts paid at checkout.${refunded ? html` <b>${rupees(refunded)}</b> was refunded and isn't counted.` : ""} Razorpay fees aren't subtracted.</p>` : ""}`);
 };
 
 // ---------------------------------------------------------------- batches
@@ -194,7 +196,7 @@ export const batchPage = (p: Page, b: BatchStats, payments: Payment[], printUrl:
     <div class="two"><div class="stack">
       ${b.free_months || b.on_free || b.ended || b.kept ? html`<section class="card stack"><h2>Free period</h2>
         <p>${b.free_months ? html`New activations: free for <b>${monthsText(b.free_months)}</b>${p.access.money ? html`, then <b>${cash(b.keep_price, b.keep_currency)}</b> once` : ""}.` : "New activations have no end date."}</p>
-        <div class="list"><div><span class="muted">In their free period</span><b>${b.on_free}</b></div><div><span class="muted">Free period ended, not paid</span><b>${b.ended}</b></div><div><span class="muted">Paid to keep it</span><b>${b.kept}</b></div>${p.access.money ? html`<div><span class="muted">Received from them</span><b>${rupees(b.kept_amount)}</b></div>` : ""}</div>
+        <div class="list"><div><span class="muted">In their free period</span><b>${b.on_free}</b></div><div><span class="muted">Ended or refunded, not paid</span><b>${b.ended}</b></div><div><span class="muted">Paid to keep it</span><b>${b.kept}</b></div>${p.access.money ? html`<div><span class="muted">Received from them</span><b>${rupees(b.kept_amount)}</b></div>` : ""}</div>
         ${kept.length ? html`<details class="more"><summary>Payments</summary><div class="rows" style="margin-top:8px">${kept.map((k) => html`<div class="split" style="border-top:1px solid var(--line);padding-top:8px"><div><a href="/admin/stickers?q=${k.tag_id}"><code>${k.tag_id}</code></a><p class="muted" style="overflow-wrap:anywhere">${dateTime(k.paid_at)} · ${k.payment_id}</p></div><b>${cash(k.amount, k.currency)}</b></div>`)}</div></details>` : ""}</section>` : ""}
       ${money ? html`<section class="card stack"><h2>Money</h2>
         <div class="list"><div><span class="muted">Sold</span><b>${b.counted} × ${rupees(b.my_price)}</b></div><div><span class="muted">Sales</span><b>${rupees(b.earned)}</b></div><div><span class="muted">Received</span><b>${rupees(b.received)}</b></div><div><span class="muted">${b.due < 0 ? "Paid extra" : "Still to collect"}</span><b class="${b.due > 0 ? "owed" : ""}">${rupees(Math.abs(b.due))}</b></div></div>
@@ -226,16 +228,17 @@ export const batchPage = (p: Page, b: BatchStats, payments: Payment[], printUrl:
 
 // ---------------------------------------------------------------- orders
 
-export const ordersPage = (p: Page, orders: AdminOrder[], pageNo: number, more: boolean) =>
-  page(p, "Website orders", "orders", html`<div><h1>Website orders</h1><p class="muted" style="margin-top:6px">Delivery addresses for printed orders are in your support inbox.</p></div>
-    ${orders.length ? html`<div class="rows">${orders.map((o) => html`<div class="row"><div class="split"><div><b>${o.quantity} × ${o.delivery === "physical" ? "printed" : "download"}</b><p class="muted">${dateTime(o.created_at)} · ${o.theme}${o.country ? ` · ${countryName(o.country)}` : ""}</p></div><b>${paidText(o)}</b></div>
+export const ordersPage = (p: Page, orders: AdminOrder[], refunds: Refund[], pageNo: number, more: boolean) =>
+  page(p, "Website orders", "orders", html`<div class="split" style="align-items:center"><div><h1>Website orders</h1><p class="muted" style="margin-top:6px">Delivery addresses for printed orders are in your support inbox. Refunds you make in Razorpay show here within an hour.</p></div><form method="post" action="/admin/refunds/check"><button class="btn btn-line" type="submit">Check refunds now</button></form></div>
+    ${orders.length ? html`<div class="rows">${orders.map((o) => html`<div class="row"><div class="split"><div><b>${o.quantity} × ${o.delivery === "physical" ? "printed" : "download"}</b><p class="muted">${dateTime(o.created_at)} · ${o.theme}${o.country ? ` · ${countryName(o.country)}` : ""}</p></div><div style="text-align:right"><b>${o.refund_state === 1 ? html`<s>${paidText(o)}</s>` : paidText(o)}</b>${refundPill(o)}</div></div>
       <div class="nums">${o.total ? html`<span><b>${o.set_up}</b> of ${o.total} activated</span>` : html`<span>Post from your printed stock</span>`}<span style="overflow-wrap:anywhere">${o.emails ?? ""}</span><span>${o.buyer_phone}</span></div><p class="muted"><code style="overflow-wrap:anywhere">${o.id}</code></p></div>`)}</div>` : html`<div class="card empty"><h3>No orders here</h3></div>`}
-    <div class="actions">${pageNo > 1 ? html`<a class="btn btn-line" href="/admin/orders?page=${pageNo - 1}">Newer</a>` : ""}${more ? html`<a class="btn btn-line" href="/admin/orders?page=${pageNo + 1}">Older</a>` : ""}</div>`);
+    <div class="actions">${pageNo > 1 ? html`<a class="btn btn-line" href="/admin/orders?page=${pageNo - 1}">Newer</a>` : ""}${more ? html`<a class="btn btn-line" href="/admin/orders?page=${pageNo + 1}">Older</a>` : ""}</div>
+    ${refunds.length ? html`<section class="stack"><h2>Latest refunds</h2><div class="rows">${refunds.map((r) => html`<div class="row"><div class="split"><div><b>${r.tag_id ? html`Payment to keep sticker <a href="/admin/stickers?q=${r.tag_id}"><code>${r.tag_id}</code></a>` : "Website order"}</b><p class="muted">${dateTime(r.created_at)} · ${r.full ? "Full refund, paused until paid again" : "Part refund, stickers keep working"}</p></div><b>${cash(r.amount, r.currency)}</b></div><p class="muted" style="overflow-wrap:anywhere"><code>${r.order_id}</code> · <code>${r.payment_id}</code></p></div>`)}</div></section>` : ""}`);
 
 // ---------------------------------------------------------------- customers
 
 const who = (c: Customer) => c.name || c.email || c.phone || "Website buyer";
-const FILTER_LABEL: Record<CustomerFilter, string> = { all: "All", stickers: "Has a sticker", free: "In free period", unpaid: "Free period ended, not paid", none: "No sticker set up", email: "Said yes to offers by email", whatsapp: "Said yes to offers by WhatsApp" };
+const FILTER_LABEL: Record<CustomerFilter, string> = { all: "All", stickers: "Has a sticker", free: "In free period", unpaid: "Ended or refunded, not paid", none: "No sticker set up", email: "Said yes to offers by email", whatsapp: "Said yes to offers by WhatsApp" };
 
 export const customersPage = (
   p: Page,
@@ -245,7 +248,7 @@ export const customersPage = (
 ) => {
   const link = (filter: string, pageNo = 1) => `/admin/customers?${new URLSearchParams({ ...(o.q ? { q: o.q } : {}), ...(filter !== "all" ? { show: filter } : {}), ...(o.country ? { country: o.country } : {}), ...(pageNo > 1 ? { page: String(pageNo) } : {}) })}`;
   return page(p, "Customers", "customers", html`<h1>Customers</h1>
-    <section class="stats four"><div class="stat"><b>${counts.total}</b><span>Customers</span></div><div class="stat"><b>${counts.month}</b><span>New this month</span></div><div class="stat"><b>${counts.active}</b><span>With a working sticker</span></div><div class="stat"><b class="${counts.unpaid ? "owed" : ""}">${counts.unpaid}</b><span>Free period ended, not paid</span></div></section>
+    <section class="stats four"><div class="stat"><b>${counts.total}</b><span>Customers</span></div><div class="stat"><b>${counts.month}</b><span>New this month</span></div><div class="stat"><b>${counts.active}</b><span>With a working sticker</span></div><div class="stat"><b class="${counts.unpaid ? "owed" : ""}">${counts.unpaid}</b><span>Ended or refunded, not paid</span></div></section>
     <form class="stack" method="get" action="/admin/customers" id="find">
       <div class="search"><input type="search" name="q" value="${o.q}" maxlength="80" aria-label="Search customers" placeholder="Name, email, phone or vehicle" /><button class="btn btn-main" type="submit">Find</button></div>
       <div class="fields pair"><select name="show" aria-label="Show">${Object.entries(FILTER_LABEL).map(([id, label]) => html`<option value="${id}" ${id === o.filter ? "selected" : ""}>${label}</option>`)}</select>
@@ -268,7 +271,8 @@ const stickerState = (t: CustomerTag): [string, string] =>
   t.blocked_at ? ["wait", "Turned off by us"]
     : t.status === "unactivated" ? ["wait", "Not set up"]
     : t.status === "disabled" ? ["off", "Turned off by owner"]
-    : freeState(t) === "ended" ? ["wait", "Paused, not paid"]
+    : freeState(t) === "refunded" ? ["wait", "Paused, refunded"]
+    : isPaused(t) ? ["wait", "Paused, not paid"]
     : ["on", "Active"];
 
 const freeLine = (t: CustomerTag) => {
@@ -277,6 +281,7 @@ const freeLine = (t: CustomerTag) => {
     case "free": return `Free until ${lastFreeDay(t.free_until!, t.time_zone)}, then ${price}`;
     case "extra": return `Ended ${lastFreeDay(t.free_until!, t.time_zone)}. Pauses after ${lastExtraDay(t.free_until!, t.time_zone)} unless ${price} is paid`;
     case "ended": return `Ended ${lastFreeDay(t.free_until!, t.time_zone)}. ${price} not paid`;
+    case "refunded": return `Refunded ${date(t.refunded_at!)}. ${price} to use it again`;
     case "paid": return t.kept_amount ? `Paid ${cash(t.kept_amount, t.kept_currency ?? "INR")} on ${date(t.paid_at!)}` : "Paid";
     default: return "";
   }
@@ -297,7 +302,7 @@ export const customerPage = (p: Page, c: Customer, tags: CustomerTag[], orders: 
             <div><span class="muted">Sticker</span><a href="/admin/stickers?q=${t.id}"><code>${t.id}</code></a></div>
             <div><span class="muted">Came from</span>${t.batch_id ? html`<a href="/admin/batches/${t.batch_id}" style="text-align:right"><b>${t.batch_name}</b></a>` : html`<b>Website order</b>`}</div>
             ${t.activated_at ? html`<div><span class="muted">Activated</span><b>${date(t.activated_at)}</b></div>` : ""}
-            ${freeLine(t) ? html`<div><span class="muted">Free period</span><b style="text-align:right">${freeLine(t)}</b></div>` : ""}
+            ${freeLine(t) ? html`<div><span class="muted">Payment</span><b style="text-align:right">${freeLine(t)}</b></div>` : ""}
             ${t.reminders ? html`<div><span class="muted">Reminder emails</span><b style="text-align:right">${t.reminders.split(",").map((x) => x.split(":")).sort((a, b) => Number(a[1]) - Number(b[1])).map(([stage, sent]) => `${REMINDER_LABEL[stage] ?? stage}: ${Number(sent) ? date(Number(sent)) : "not sent yet"}`).join(", ")}</b></div>` : ""}
             ${t.display_name ? html`<div><span class="muted">Name on scan page</span><b style="text-align:right">${t.display_name}</b></div>` : ""}
             ${t.phone ? html`<div><span class="muted">Phone</span><b>${t.phone}</b></div>` : ""}
@@ -307,7 +312,7 @@ export const customerPage = (p: Page, c: Customer, tags: CustomerTag[], orders: 
             ${t.payment_id ? html`<div><span class="muted">Payment ID</span><code style="overflow-wrap:anywhere">${t.payment_id}</code></div>` : ""}
           </div></div>`;
       })}</div>` : html`<div class="card empty"><p class="muted">No sticker set up yet.</p></div>`}</section>
-      ${orders.length ? html`<section class="stack"><h2>Website orders</h2><div class="rows">${orders.map((o) => html`<div class="row"><div class="split"><div><b>${o.quantity} × ${o.delivery === "physical" ? "printed" : "download"}</b><p class="muted">${dateTime(o.created_at)}</p></div><b>${paidText(o)}</b></div>
+      ${orders.length ? html`<section class="stack"><h2>Website orders</h2><div class="rows">${orders.map((o) => html`<div class="row"><div class="split"><div><b>${o.quantity} × ${o.delivery === "physical" ? "printed" : "download"}</b><p class="muted">${dateTime(o.created_at)}</p></div><div style="text-align:right"><b>${o.refund_state === 1 ? html`<s>${paidText(o)}</s>` : paidText(o)}</b>${refundPill(o)}</div></div>
         <div class="nums">${o.total ? html`<span><b>${o.set_up}</b> of ${o.total} activated</span>` : html`<span>Post from your printed stock</span>`}</div><p class="muted" style="overflow-wrap:anywhere"><code>${o.id}</code> · <code>${o.payment_id}</code></p></div>`)}</div></section>` : ""}
     </div>
     <aside class="stack first-on-phone"><section class="card stack"><h2>Contact</h2>
@@ -330,7 +335,7 @@ export const stickersPage = (p: Page, q: string, found: AdminTag[], tagOrigin: s
     <form class="search" method="get" action="/admin/stickers"><input type="search" name="q" value="${q}" maxlength="80" aria-label="Sticker ID or vehicle number" placeholder="Sticker ID or vehicle number" /><button class="btn btn-main" type="submit">Find</button></form>
     ${q && !found.length ? html`<div class="card empty"><h3>No sticker found</h3><p class="muted">Check the ID (the 8 characters at the end of the QR link) or type the full vehicle number.</p></div>` : ""}
     ${found.map((t) => html`<section class="card stack"><div class="split"><h2><code>${t.id}</code></h2>${t.blocked_at ? html`<span class="pill wait">Turned off by us</span>` : t.status === "active" ? html`<span class="pill on">Active</span>` : t.status === "disabled" ? html`<span class="pill off">Turned off by owner</span>` : html`<span class="pill wait">Not activated</span>`}</div>
-      <div class="list"><div><span class="muted">Came from</span>${t.batch_id ? html`<a href="/admin/batches/${t.batch_id}"><b>Batch</b></a>` : html`<b>Website order</b>`}</div>${p.access.team && t.owner_id ? html`<div><span class="muted">Customer</span><a href="/admin/customers/${t.owner_id}"><b>See details</b></a></div>` : ""}<div><span class="muted">Vehicle</span><b>${t.vehicle_no || "Not added"}</b></div><div><span class="muted">Phone</span><b>${mask(t.phone)}</b></div><div><span class="muted">Activated</span><b>${t.activated_at ? date(t.activated_at) : "No"}</b></div>${freeState(t) === "none" ? "" : html`<div><span class="muted">Free period</span><b>${freeState(t) === "paid" ? "Paid, no end date" : `${freeState(t) === "free" ? "Until" : "Ended"} ${lastFreeDay(t.free_until!, t.time_zone)}`}</b></div>`}</div>
+      <div class="list"><div><span class="muted">Came from</span>${t.batch_id ? html`<a href="/admin/batches/${t.batch_id}"><b>Batch</b></a>` : html`<b>Website order</b>`}</div>${p.access.team && t.owner_id ? html`<div><span class="muted">Customer</span><a href="/admin/customers/${t.owner_id}"><b>See details</b></a></div>` : ""}<div><span class="muted">Vehicle</span><b>${t.vehicle_no || "Not added"}</b></div><div><span class="muted">Phone</span><b>${mask(t.phone)}</b></div><div><span class="muted">Activated</span><b>${t.activated_at ? date(t.activated_at) : "No"}</b></div>${freeState(t) === "none" ? "" : html`<div><span class="muted">Free period</span><b>${freeState(t) === "refunded" ? "Refunded, paused until paid" : freeState(t) === "paid" ? "Paid, no end date" : `${freeState(t) === "free" ? "Until" : "Ended"} ${lastFreeDay(t.free_until!, t.time_zone)}`}</b></div>`}</div>
       <div class="actions"><a class="btn btn-line" href="${tagOrigin}/${t.id}" target="_blank" rel="noopener">See scan page</a>
       ${p.access.stickers ? html`<form method="post" action="/admin/stickers/${t.id}/block"><input type="hidden" name="block" value="${t.blocked_at ? "0" : "1"}" /><button class="btn ${t.blocked_at ? "btn-main" : "btn-danger"}" type="submit">${t.blocked_at ? "Turn back on" : "Turn off"}</button></form>` : ""}</div></section>`)}</div>`);
 

@@ -208,3 +208,9 @@ Needs `npm run db:migrate:remote` (0004). Until it runs, `/admin` is unavailable
 Sent every hour from `src/reminders.ts` to people whose free period is ending: a week before, on the last day, and the day before the contact buttons pause, from 10 in the morning in their time zone. Nothing is sent after they pay, and nobody gets the same one twice (`reminders` table).
 
 Setup: verify `mail.richlifetools.com` in [Resend](https://resend.com), then `npx wrangler secret put RESEND_API_KEY --env=""`. Needs `npm run db:migrate:remote` (0005). Sends up to 12 emails an hour and 95 a day, to stay inside the free plans; set `REMINDER_DAILY_LIMIT` for a paid Resend plan.
+
+## Refunds
+
+Refund a payment in the Razorpay dashboard. `src/refunds.ts` checks Razorpay every hour (and with **Website orders → Check refunds now**) and applies each processed refund once: sales go down, and after a full refund the stickers pause until someone pays again. The emergency contact stays on, and unused stickers from that order can't be set up. After a part refund, stickers keep working. Only the last 45 days are checked.
+
+For instant updates, also tick `refund.processed` in the Razorpay webhook. Needs `npm run db:migrate:remote` (0006).

@@ -86,7 +86,7 @@ export const sendReminders = async (env: Bindings, at = Date.now()) => {
         `SELECT t.id, t.vehicle_no, t.free_until, t.keep_price, t.keep_currency, t.time_zone, t.emergency_enabled, u.id AS user_id, u.email, u.name
          FROM tags t JOIN users u ON u.id = t.owner_id LEFT JOIN reminders r ON r.tag_id = t.id AND r.user_id = u.id AND r.stage = ?1
          WHERE t.free_until IS NOT NULL AND t.paid_at IS NULL AND t.free_until > ?2 AND t.free_until <= ?3
-           AND t.status = 'active' AND t.blocked_at IS NULL AND t.keep_price > 0
+           AND t.status = 'active' AND t.blocked_at IS NULL AND t.refunded_at IS NULL AND t.keep_price > 0
            AND (r.tag_id IS NULL OR (r.sent_at IS NULL AND r.attempts < ${MAX_ATTEMPTS}))
          ORDER BY t.free_until, u.id LIMIT 300`
       )

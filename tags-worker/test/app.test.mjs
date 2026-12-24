@@ -168,3 +168,88 @@ test("reminders: right email at the right time, once, and none after paying", as
   assert.match((await owner.get(`/admin/customers/${customer}`)).text, /Week before: .*Last day: .*Before pausing: /);
   assert.equal((await owner.get(`/admin/batches/${batchId}`)).status, 200);
 });
+
+test("refunds: sales go down and stickers pause until paid again, once per refund", async () => {
+  const total = async () => Number((await owner.get("/admin")).text.match(/<b>₹([\d,.]+)<\/b><span>Total sales/)[1].replace(/,/g, ""));
+  const buyer = await app.person("refund@example.com");
+  const order = (quantity) => app.pay(app.order(9900 * quantity, "INR", { quantity: String(quantity), unitPrice: "9900", country: "IN", email: "refund@example.com" }));
+  const before = await total();
+
+  // Two stickers: one set up, one unused.
+  const proof = order(2);
+  const [used, unused] = (await app.register(proof)).stickers.map((s) => s.id);
+  await buyer.post(`/activate/${used}`, details());
+  assert.equal(await total(), before + 198);
+
+  const pending = app.refund(proof, undefined, "pending");
+  await app.hourly();
+  assert.match(await app.scan(used), /Call owner/, "nothing happens until the money has gone back");
+  pending.status = "processed";
+  assert.match((await owner.post("/admin/refunds/check", {})).to, /done=refunds/);
+  assert.equal(await total(), before);
+  const paused = await app.scan(used);
+  assert.doesNotMatch(paused, /9811112222|refund/i, "paused, and the person scanning isn't told why");
+  assert.match(paused, /tel:\+919800000009/);
+  assert.equal((await buyer.get(`/activate/${unused}`)).status, 410);
+  assert.doesNotMatch((await buyer.get("/dashboard")).text, new RegExp(unused));
+  assert.match((await owner.get("/admin/orders")).text, /Refunded/);
+
+  // Paying again turns only that sticker back on, and the old refund never pauses it again.
+  assert.match((await buyer.get(`/dashboard/${used}`)).text, /payment was refunded[\s\S]*Pay ₹99 once/);
+  const again = JSON.parse((await buyer.post(`/dashboard/${used}/pay/order`)).text);
+  assert.equal(again.amount, 9900);
+  const second = app.pay(again.orderId);
+  await buyer.post(`/dashboard/${used}/pay/confirm`, second);
+  assert.match(await app.scan(used), /Call owner/);
+  await app.hourly();
+  assert.match((await owner.post("/admin/refunds/check", {})).to, /done=norefunds/);
+  assert.match(await app.scan(used), /Call owner/);
+  assert.equal(await total(), before + 99);
+
+  // Refunding that second payment pauses it once more, and it can be paid for a third time.
+  app.refund(second);
+  await app.hourly();
+  assert.doesNotMatch(await app.scan(used), /Call owner/);
+  assert.equal(await total(), before);
+  const third = JSON.parse((await buyer.post(`/dashboard/${used}/pay/order`)).text);
+  assert.notEqual(third.orderId, again.orderId);
+  assert.equal(await app.webhook(app.pay(third.orderId)), 200);
+  assert.match(await app.scan(used), /Call owner/);
+
+  // Part refund: money goes down, stickers keep working.
+  const partProof = order(3);
+  const part = (await app.register(partProof)).stickers.map((s) => s.id);
+  await buyer.post(`/activate/${part[0]}`, details());
+  app.refund(partProof, 9900);
+  await app.hourly();
+  assert.equal(await total(), before + 99 + 198);
+  assert.match(await app.scan(part[0]), /Call owner/);
+
+  // The rest is refunded later: now it's a full refund.
+  app.refund(partProof, 19800);
+  await app.hourly();
+  assert.equal(await total(), before + 99);
+  assert.doesNotMatch(await app.scan(part[0]), /Call owner/);
+
+  // Other products in the same Razorpay account are ignored.
+  app.refund(app.pay(app.order(49900, "INR", { product: "moneyflow" })));
+  assert.match((await owner.post("/admin/refunds/check", {})).to, /done=norefunds/);
+  assert.equal(await total(), before + 99);
+});
+
+test("refunds: a free sticker's payment, in dollars", async () => {
+  const { id: batchId, stickers: [id] } = await batch({ channel: "free", free_months: "2", keep_price: "3.99", keep_currency: "USD" });
+  const sam = await app.person("sam@example.com", "US|America/New_York");
+  await sam.post(`/activate/${id}`, details({ terms: "2:399:USD" }));
+  const { orderId } = JSON.parse((await sam.post(`/dashboard/${id}/pay/order`)).text);
+  const proof = app.pay(orderId, { base_amount: 33200, base_currency: "INR" });
+  await app.webhook(proof);
+  assert.match((await owner.get(`/admin/batches/${batchId}`)).text, /₹332/);
+  app.refund(proof);
+  await app.hourly();
+  assert.doesNotMatch(await app.scan(id), /Call owner/, "paused even though the free period hadn't ended");
+  assert.doesNotMatch((await owner.get(`/admin/batches/${batchId}`)).text, /₹332/);
+  assert.match((await sam.get(`/dashboard/${id}/pay`)).text, /\$3\.99/);
+  assert.match((await owner.get("/admin/customers?show=unpaid")).text, /sam@example\.com/);
+  assert.equal((await owner.get("/admin/stickers?q=" + id)).status, 200);
+});

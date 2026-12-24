@@ -93,7 +93,7 @@ export const scanPage = (tag: Tag | (TagDetails & { id: string }), siteOrigin: s
             ? html`<a class="btn btn-line" data-action="email" href="mailto:${tag.email}?subject=${encodeURIComponent(`About your vehicle ${tag.vehicle_no}`)}">${ICON.mail} Email owner</a>`
             : ""}
           ${opts.paused
-            ? html`<div class="box note" style="font-size:15px">The owner can't be contacted through this sticker right now.${showEmergency ? " For an accident or injury, use the emergency contact below." : ""}<br /><br /><b>Is this your sticker?</b> Your free period has ended. <a href="${opts.paused}" style="color:var(--green-dark);font-weight:700">Sign in to turn it back on</a></div>`
+            ? html`<div class="box note" style="font-size:15px">The owner can't be contacted through this sticker right now.${showEmergency ? " For an accident or injury, use the emergency contact below." : ""}<br /><br /><b>Is this your sticker?</b> <a href="${opts.paused}" style="color:var(--green-dark);font-weight:700">Sign in to turn it back on</a></div>`
             : ""}
           ${nothingToShow && !opts.paused
             ? html`<div class="box note">The owner hasn't added a way to contact them yet.</div>`
