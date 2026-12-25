@@ -48,9 +48,11 @@ export function ParkingStickerDownloadPage() {
   const [saving, setSaving] = useState<"" | "home" | "shop" | "sheet">("");
   const [error, setError] = useState("");
   const [sheetId, setSheetId] = useState("12x18");
+  const [spaced, setSpaced] = useState(false);
   const [other, setOther] = useState({ w: "", h: "" }); // inches
   const inches = (v: string) => (Number(v) > 0 && Number(v) <= MAX_INCHES ? Number(v) * 25.4 : 0);
-  const sheet = SHEETS[sheetId] ?? { w: inches(other.w), h: inches(other.h) };
+  const size = SHEETS[sheetId] ?? { w: inches(other.w), h: inches(other.h) };
+  const sheet = { w: size.w, h: size.h, spaced };
   const layout = sheet.w && sheet.h ? sheetLayout(theme === "bike" ? { w: 45, h: 63 } : { w: 95, h: 57 }, sheet) : null;
   const sheets = layout ? Math.ceil(tagIds.length / layout.perSheet) : 0;
   const spare = layout ? sheets * layout.perSheet - tagIds.length : 0;
@@ -72,7 +74,7 @@ export function ParkingStickerDownloadPage() {
     setSaving(mode);
     setError("");
     try {
-      await downloadStickersPdf(tagIds.map((id, i) => ({ id, url: tagScanUrl(id), number: numbers[i] })), theme, mode, mode === "sheet" ? { w: sheet.w, h: sheet.h } : undefined);
+      await downloadStickersPdf(tagIds.map((id, i) => ({ id, url: tagScanUrl(id), number: numbers[i] })), theme, mode, mode === "sheet" ? sheet : undefined);
     } catch (pdfError) {
       console.error("Couldn't build the PDF", pdfError);
       setError("We couldn't make the PDF. Please try again.");
@@ -168,9 +170,18 @@ export function ParkingStickerDownloadPage() {
                     ))}
                   </div>
                 )}
+                <fieldset className="grid gap-2">
+                  <legend className="mb-1.5 text-sm font-semibold text-[#0f1523]">Space between stickers</legend>
+                  {([[false, "No space", "One cut separates two stickers. Quicker to cut."], [true, "With space", "Room to cut around each sticker."]] as const).map(([value, label, text]) => (
+                    <label key={label} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-sm ${spaced === value ? "border-[#071421] bg-[#f6f8fb]" : "border-[#dbe2ec]"}`}>
+                      <input type="radio" name="spacing" checked={spaced === value} onChange={() => setSpaced(value)} className="mt-0.5 h-5 w-5 accent-[#071421]" />
+                      <span><b className="text-[#0f1523]">{label}</b><br /><span className="text-[#6b7a99]">{text}</span></span>
+                    </label>
+                  ))}
+                </fieldset>
                 <p className="text-sm leading-6 text-[#45516a]" aria-live="polite">
                   {layout ? (
-                    <><b>{layout.perSheet} sticker{layout.perSheet === 1 ? "" : "s"} on each sheet</b>, side by side so one cut separates two, with cut marks around the edge. Your {tagIds.length} stickers need {sheets} sheet{sheets === 1 ? "" : "s"}{spare ? `, with room for ${spare} more` : ""}.</>
+                    <><b>{layout.perSheet} sticker{layout.perSheet === 1 ? "" : "s"} on each sheet</b>. {layout.between ? `${layout.between} mm between stickers, with cut marks around each one.` : "Stickers touch, with cut marks around the edge."} Your {tagIds.length} stickers need {sheets} sheet{sheets === 1 ? "" : "s"}{spare ? `, with room for ${spare} more` : ""}.</>
                   ) : sheetId === "other" && !(sheet.w && sheet.h) ? `Enter both sizes, up to ${MAX_INCHES} inches.` : "A sticker doesn't fit on that size."}
                 </p>
                 <button type="button" disabled={!preview || !!saving || !layout} onClick={() => download("sheet")} className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#071421] px-6 py-3.5 text-sm font-bold text-white disabled:opacity-50 cursor-pointer">
