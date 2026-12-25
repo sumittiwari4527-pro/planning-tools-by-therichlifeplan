@@ -60,7 +60,7 @@ export const stickerSvg = (QRCode, { logo, designs, digits }, theme, url, number
 };
 
 /**
- * mode "sheet": as many as fit on one print-shop sheet, with white space and cut marks between them, CMYK.
+ * mode "sheet": as many as fit on one print-shop sheet, touching each other so one cut separates two, with cut marks around the outside, CMYK.
  * mode "home": A4 pages at actual size, several stickers per page, RGB for office and home printers.
  * mode "shop": one sticker per page at exact size with 3 mm bleed, trim marks set, CMYK with black QR.
  */
@@ -91,39 +91,47 @@ export const stickersPdf = async ({ QRCode, PDFLib }, { logo, designs, digits },
   if (shop) paint(artPage, a.notches, box, artH - box, { rgb: "#ffffff", cmyk: [0, 0, 0, 0] });
   const logoSize = a.logo.size * scale;
   artPage.drawImage(await artDoc.embedPng(logo), { x: box + (a.logo.x + shift) * scale, y: artH - box - a.logo.y * scale - logoSize, width: logoSize, height: logoSize });
-  const [art] = await doc.embedPdf(await artDoc.save());
+  const artSource = await PDFDocument.load(await artDoc.save());
+  const [art] = await doc.embedPdf(artSource);
 
-  /** Draws one sticker with its top-left corner at (left, top) in points, measured from the page bottom. */
-  const draw = (page, left, top, { url, number }) => {
-    page.drawPage(art, { x: left - box, y: top + box - artH, width: artW, height: artH });
+  /** What differs on each sticker: its QR and number. */
+  const printOn = (page, left, top, { url, number }) => {
     paint(page, qrPath(QRCode, url, a.qr), left, top, a.qr.color);
     if (number) paint(page, numberPath(digits, a.number, number), left, top, a.number.fill);
   };
+  /** Draws one sticker with its top-left corner at (left, top) in points, measured from the page bottom. */
+  const draw = (page, left, top, sticker) => {
+    page.drawPage(art, { x: left - box, y: top + box - artH, width: artW, height: artH });
+    printOn(page, left, top, sticker);
+  };
 
   if (layout) {
-    const { cols, rows, perSheet, gap } = layout;
-    const stepX = a.mm.w + 2 * bleed + gap, stepY = a.mm.h + 2 * bleed + gap;
-    const x0 = (layout.w - cols * stepX + gap) / 2 + bleed, y0 = (layout.h - rows * stepY + gap) / 2 + bleed;
+    const { cols, rows, perSheet } = layout;
+    const { w, h } = a.mm;
+    const x0 = (layout.w - cols * w) / 2, y0 = (layout.h - rows * h) / 2;
+    // The same artwork cut to the exact size, so a sticker never covers the edge of the one next to it.
+    const exact = await doc.embedPage(artSource.getPage(0), { left: box, bottom: box, right: artW - box, top: artH - box });
     const black = cmyk(0, 0, 0, 1);
     for (let i = 0; i < stickers.length; i += perSheet) {
       const page = doc.addPage([layout.w * PT, layout.h * PT]);
-      const line = (x, y, w, h) => page.drawRectangle({ x: (x - (w ? 0 : 0.06)) * PT, y: (layout.h - y - h - (h ? 0 : 0.06)) * PT, width: (w || 0.12) * PT, height: (h || 0.12) * PT, color: black });
-      stickers.slice(i, i + perSheet).forEach((s, k) => {
-        const col = k % cols, row = Math.floor(k / cols);
-        const x = x0 + col * stepX, y = y0 + row * stepY;
-        draw(page, x * PT, (layout.h - y) * PT, s);
-        // Cut marks sit in the white space only. Marks of neighbours meet in the middle.
-        const long = 3, half = gap / 2;
-        const before = (n) => (n ? half : long), after = (n, last) => (n < last - 1 ? half : long);
-        for (const cx of [x, x + a.mm.w]) {
-          line(cx, y - bleed - before(row), 0, before(row));
-          line(cx, y + a.mm.h + bleed, 0, after(row, rows));
-        }
-        for (const cy of [y, y + a.mm.h]) {
-          line(x - bleed - before(col), cy, before(col), 0);
-          line(x + a.mm.w + bleed, cy, after(col, cols), 0);
-        }
+      const line = (x, y, lw, lh) => page.drawRectangle({ x: (x - (lw ? 0 : 0.06)) * PT, y: (layout.h - y - lh - (lh ? 0 : 0.06)) * PT, width: (lw || 0.12) * PT, height: (lh || 0.12) * PT, color: black });
+      const placed = stickers.slice(i, i + perSheet).map((s, k) => ({ s, left: (x0 + (k % cols) * w) * PT, top: (layout.h - y0 - Math.floor(k / cols) * h) * PT }));
+      placed.forEach(({ left, top }) => page.drawPage(art, { x: left - box, y: top + box - artH, width: artW, height: artH }));
+      placed.forEach(({ s, left, top }) => {
+        page.drawPage(exact, { x: left, y: top - h * PT, width: w * PT, height: h * PT });
+        printOn(page, left, top, s);
       });
+      // One mark at each end of every cut, outside the stickers.
+      const usedCols = Math.min(cols, placed.length), usedRows = Math.ceil(placed.length / cols);
+      const right = x0 + usedCols * w, bottom = y0 + usedRows * h, mark = 4;
+      for (let c = 0; c <= usedCols; c++) {
+        line(x0 + c * w, y0 - bleed - mark, 0, mark);
+        line(x0 + c * w, bottom + bleed, 0, mark);
+      }
+      for (let r = 0; r <= usedRows; r++) {
+        line(x0 - bleed - mark, y0 + r * h, mark, 0);
+        line(right + bleed, y0 + r * h, mark, 0);
+      }
     }
     return doc.save();
   }

@@ -170,7 +170,7 @@ export function ParkingStickerDownloadPage() {
                 )}
                 <p className="text-sm leading-6 text-[#45516a]" aria-live="polite">
                   {layout ? (
-                    <><b>{layout.perSheet} sticker{layout.perSheet === 1 ? "" : "s"} on each sheet</b>, with {layout.between} mm between cuts and thin cut marks. Your {tagIds.length} stickers need {sheets} sheet{sheets === 1 ? "" : "s"}{spare ? `, with room for ${spare} more` : ""}.</>
+                    <><b>{layout.perSheet} sticker{layout.perSheet === 1 ? "" : "s"} on each sheet</b>, side by side so one cut separates two, with cut marks around the edge. Your {tagIds.length} stickers need {sheets} sheet{sheets === 1 ? "" : "s"}{spare ? `, with room for ${spare} more` : ""}.</>
                   ) : sheetId === "other" && !(sheet.w && sheet.h) ? `Enter both sizes, up to ${MAX_INCHES} inches.` : "A sticker doesn't fit on that size."}
                 </p>
                 <button type="button" disabled={!preview || !!saving || !layout} onClick={() => download("sheet")} className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#071421] px-6 py-3.5 text-sm font-bold text-white disabled:opacity-50 cursor-pointer">
