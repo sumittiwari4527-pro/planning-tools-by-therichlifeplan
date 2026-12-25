@@ -1,6 +1,6 @@
 // The only file that talks to D1. Moving to another database means rewriting this file.
 import type { Consent, ConsentState, Channel } from "./consent";
-import type { Terms } from "./free-period";
+import { periodOf, type Terms } from "./free-period";
 import { DEFAULT_MARKETS, PRODUCT_IDS, type Market } from "./markets";
 import { now, randomId } from "./util";
 
@@ -33,6 +33,8 @@ export type Tag = {
   blocked_at?: number | null;
   /** Free giveaway stickers: end of the free period, price to keep it, when it was paid. Missing until migration 0003 has run. */
   free_until?: number | null;
+  /** Missing until migration 0009 has run. */
+  extra_days?: number;
   keep_price?: number;
   paid_at?: number | null;
   /** Missing until migration 0004 has run. */
@@ -301,20 +303,21 @@ export const createDb = (db: D1Database) => ({
   /** The offer on a sticker nobody has activated yet, or null if it has no end date. */
   async freeTerms(tag: Tag): Promise<Terms | null> {
     if (!tag.batch_id || tag.free_until || tag.paid_at) return null;
-    const batch = await db.prepare("SELECT * FROM batches WHERE id = ?").bind(tag.batch_id).first<{ free_months?: number; keep_price?: number; keep_currency?: string }>();
-    return batch?.free_months && batch.keep_price ? { months: batch.free_months, price: batch.keep_price, currency: batch.keep_currency ?? "INR" } : null;
+    const batch = await db.prepare("SELECT * FROM batches WHERE id = ?").bind(tag.batch_id).first<{ free_months?: number; free_days?: number | null; keep_price?: number; keep_currency?: string }>();
+    const period = batch && periodOf(batch);
+    return period && batch.keep_price ? { ...period, price: batch.keep_price, currency: batch.keep_currency ?? "INR" } : null;
   },
 
   /**
    * Atomically sets up a sticker. Fails if someone else set it up first, or if it now belongs to
    * someone else. ownerId is null when the buyer sets it up on the order page without signing in.
    */
-  async activateTag(tagId: string, ownerId: string | null, d: TagDetails, free?: { until: number; price: number; currency: string }) {
+  async activateTag(tagId: string, ownerId: string | null, d: TagDetails, free?: { until: number; price: number; currency: string; days: number | null }) {
     const ts = now();
     const result = await db
       .prepare(
         `UPDATE tags SET ${DETAIL_COLUMNS}, owner_id = COALESCE(?, owner_id), status = 'active',
-           token_version = token_version + 1, activated_at = ?, updated_at = ?${free ? `, free_until = ?, keep_price = ?${free.currency === "INR" ? "" : ", keep_currency = ?"}` : ""}
+           token_version = token_version + 1, activated_at = ?, updated_at = ?${free ? `, free_until = ?, keep_price = ?${free.currency === "INR" ? "" : ", keep_currency = ?"}${free.days === null ? "" : ", extra_days = 0"}` : ""}
          WHERE id = ? AND status = 'unactivated' AND (owner_id IS NULL OR owner_id = ?)`
       )
       .bind(...detailValues(d), ownerId, ts, ts, ...(free ? [free.until, free.price, ...(free.currency === "INR" ? [] : [free.currency])] : []), tagId, ownerId)

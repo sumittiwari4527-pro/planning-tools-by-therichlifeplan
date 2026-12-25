@@ -1,7 +1,7 @@
 import { html, raw } from "hono/html";
 import type { OrderSummary, Tag, TagDetails, User } from "./db";
 import { CONSENT_NOTE, CONSENT_QUESTION, consentLabel, type ConsentState } from "./consent";
-import { canPay, EXTRA_DAYS, freeState, freeUntil, isPaused, lastExtraDay, lastFreeDay, money, monthsText, zone, type Terms } from "./free-period";
+import { canPay, EXTRA_DAYS, freeState, freeUntil, isPaused, lastExtraDay, lastFreeDay, money, periodText, zone, type Terms } from "./free-period";
 import { ICON } from "./views";
 
 /**
@@ -236,10 +236,12 @@ const stickerPageUrl = (siteOrigin: string, ids: string[], theme: string) =>
 const freeText = (t: Tag) => {
   const price = money(t.keep_price ?? 0, t.keep_currency);
   switch (freeState(t)) {
+    case "due":
+      return `Pay ${price} once to turn on Call, WhatsApp and Email.${t.emergency_enabled ? " Your emergency contact already works." : ""}`;
     case "free":
       return `Free until ${lastFreeDay(t.free_until!, t.time_zone)}, then ${price} once to keep using it.`;
     case "extra":
-      return `Your free period has ended. Pay ${price} once by ${lastExtraDay(t.free_until!, t.time_zone)} to keep your contact buttons on.`;
+      return `Your free period has ended. Pay ${price} once by ${lastExtraDay(t.free_until!, t.time_zone, t.extra_days)} to keep your contact buttons on.`;
     case "ended":
       return `Your free period has ended, so Call, WhatsApp and Email are paused.${t.emergency_enabled ? " Your emergency contact still works." : ""} Pay ${price} once to turn them back on.`;
     case "refunded":
@@ -380,40 +382,61 @@ export const dashboardPage = (user: User, tags: Tag[], pending: PendingTag[], bu
 // ---------------------------------------------------------------- set up and edit
 
 /** What the customer was shown, checked again when they submit. */
-export const termsKey = (t: Terms) => `${t.months}:${t.price}:${t.currency}`;
+export const termsKey = (t: Terms) => `${t.days === null ? t.months : `${t.days}d`}:${t.price}:${t.currency}`;
 
 const checkbox = (name: string, checked: number, label: unknown) =>
   html`<label class="check"><input type="checkbox" name="${name}" value="1" ${checked ? "checked" : ""} /><span>${label}</span></label>`;
+
+const VEHICLE = (t: TagDetails) => html`<label class="field">Vehicle number<input type="text" name="vehicle_no" value="${t.vehicle_no}" maxlength="40" placeholder="DL01AB1234" autocapitalize="characters" required /></label>
+      <label class="field">Your name (optional)<input type="text" name="display_name" value="${t.display_name}" maxlength="80" placeholder="First name is enough" /></label>
+      <label class="field">Phone with country code<input type="tel" name="phone" value="${t.phone}" placeholder="+919876543210" maxlength="20" /></label>`;
+const EMAIL = (t: TagDetails) => html`<label class="field">Email (optional)<input type="email" name="email" value="${t.email}" maxlength="120" /></label>`;
+const CALL_EMAIL = (t: TagDetails) => html`<div class="fields pair">
+      ${checkbox("show_call", t.show_call, html`Show a <b>Call owner</b> button`)}
+      ${checkbox("show_email", t.show_email, html`Show an <b>Email owner</b> button`)}
+    </div>`;
+const WHATSAPP = (t: TagDetails) => html`${checkbox("whatsapp_enabled", t.whatsapp_enabled, html`Show a <b>WhatsApp owner</b> button. The message opens with your vehicle number filled in.`)}
+    <label class="field">WhatsApp number<input type="tel" name="whatsapp_phone" value="${t.whatsapp_phone}" placeholder="+919876543210" maxlength="20" /><small>Leave empty to use your phone above. The person messaging you will see this number.</small></label>`;
+const EMERGENCY = (t: TagDetails) => html`${checkbox("emergency_enabled", t.emergency_enabled, html`Show an <b>Emergency</b> section for accidents, with a call button for this person`)}
+    <div class="fields pair">
+      <label class="field">Contact name<input type="text" name="emergency_name" value="${t.emergency_name}" maxlength="40" placeholder="Wife, Brother…" /></label>
+      <label class="field">Contact phone with country code<input type="tel" name="emergency_phone" value="${t.emergency_phone}" placeholder="+919812345678" maxlength="20" /></label>
+    </div>`;
 
 const detailsFields = (t: TagDetails) => html`
   <fieldset class="card">
     <legend>Shown when someone scans</legend>
     <div class="fields pair">
-      <label class="field">Vehicle number<input type="text" name="vehicle_no" value="${t.vehicle_no}" maxlength="40" placeholder="DL01AB1234" autocapitalize="characters" required /></label>
-      <label class="field">Your name (optional)<input type="text" name="display_name" value="${t.display_name}" maxlength="80" placeholder="First name is enough" /></label>
-      <label class="field">Phone with country code<input type="tel" name="phone" value="${t.phone}" placeholder="+919876543210" maxlength="20" /></label>
-      <label class="field">Email (optional)<input type="email" name="email" value="${t.email}" maxlength="120" /></label>
+      ${VEHICLE(t)}
+      ${EMAIL(t)}
     </div>
-    <div class="fields pair">
-      ${checkbox("show_call", t.show_call, html`Show a <b>Call owner</b> button`)}
-      ${checkbox("show_email", t.show_email, html`Show an <b>Email owner</b> button`)}
-    </div>
+    ${CALL_EMAIL(t)}
   </fieldset>
 
   <fieldset class="card">
     <legend>WhatsApp</legend>
-    ${checkbox("whatsapp_enabled", t.whatsapp_enabled, html`Show a <b>WhatsApp owner</b> button. The message opens with your vehicle number filled in.`)}
-    <label class="field">WhatsApp number<input type="tel" name="whatsapp_phone" value="${t.whatsapp_phone}" placeholder="+919876543210" maxlength="20" /><small>Leave empty to use your phone above. The person messaging you will see this number.</small></label>
+    ${WHATSAPP(t)}
   </fieldset>
 
   <fieldset class="card">
     <legend>Emergency contact</legend>
-    ${checkbox("emergency_enabled", t.emergency_enabled, html`Show an <b>Emergency</b> section for accidents, with a call button for this person`)}
-    <div class="fields pair">
-      <label class="field">Contact name<input type="text" name="emergency_name" value="${t.emergency_name}" maxlength="40" placeholder="Wife, Brother…" /></label>
-      <label class="field">Contact phone with country code<input type="tel" name="emergency_phone" value="${t.emergency_phone}" placeholder="+919812345678" maxlength="20" /></label>
-    </div>
+    ${EMERGENCY(t)}
   </fieldset>`;
+
+/** The same boxes for someone about to pay: three to fill in, the rest folded away until they want them. */
+const quickFields = (t: TagDetails) => html`
+  <fieldset class="card">
+    <legend>Shown when someone scans</legend>
+    <div class="fields pair">${VEHICLE(t)}</div>
+  </fieldset>
+  <details class="card" ${t.show_email || t.whatsapp_enabled || t.emergency_enabled || !t.show_call ? "open" : ""}>
+    <summary style="cursor:pointer;font-weight:600;font-size:15px;min-height:28px">Add WhatsApp, email or emergency contact (optional)</summary>
+    <div class="stack" style="margin-top:14px">
+      <h3>WhatsApp</h3>${WHATSAPP(t)}
+      <h3>Call and email</h3>${EMAIL(t)}${CALL_EMAIL(t)}
+      <h3>Emergency contact</h3>${EMERGENCY(t)}
+    </div>
+  </details>`;
 
 export const activatePage = (
   user: User,
@@ -426,21 +449,25 @@ export const activatePage = (
     html`<div class="stack" style="max-width:760px;margin:0 auto">
       ${crumbs(html`Sticker <code>${tagId}</code>`)}
       <div><h1>Set up your sticker</h1><p class="muted" style="margin-top:8px;font-size:15px">Add what people should see when they scan it. You can change it any time.</p></div>
+      ${opts.terms?.days === 0 ? html`<div class="card" style="display:grid;gap:4px"><b>Step 1 of 2: your details</b><span class="muted" style="font-size:15px">Step 2: pay ${money(opts.terms.price, opts.terms.currency)} once to turn it on. No yearly fee.</span></div>` : ""}
       ${flashBox(opts.flash)}
       <form class="stack" method="post" action="/activate/${tagId}">
         ${opts.token ? html`<input type="hidden" name="t" value="${opts.token}" />` : ""}
-        ${detailsFields(values)}
+        ${opts.terms?.days === 0 ? quickFields(values) : detailsFields(values)}
         ${opts.terms
-          ? html`<section class="card stack"><h2>Free for ${monthsText(opts.terms.months)}</h2>
+          ? opts.terms.days === 0
+            ? html`<input type="hidden" name="terms" value="${termsKey(opts.terms)}" />`
+            : html`<section class="card stack"><h2>Free for ${periodText(opts.terms)}</h2>
               <ul class="muted" style="margin:0;padding-left:18px;display:grid;gap:6px;font-size:15px">
-                <li>Free until <b>${lastFreeDay(freeUntil(Date.now(), opts.terms.months, opts.timeZone), opts.timeZone)}</b> if you activate today. You don't pay anything now.</li>
+                <li>Free until <b>${lastFreeDay(freeUntil(Date.now(), opts.terms, opts.timeZone), opts.timeZone)}</b> if you activate today. You don't pay anything now.</li>
                 <li>To keep using it after that, pay <b>${money(opts.terms.price, opts.terms.currency)} once</b>. No yearly fee, and nothing is charged automatically.</li>
-                <li>If you don't pay, Call, WhatsApp and Email pause ${EXTRA_DAYS} days later. Your emergency contact keeps working.</li>
+                <li>If you don't pay, Call, WhatsApp and Email pause ${opts.terms.days === null ? `${EXTRA_DAYS} days later` : "after that day"}. Your emergency contact keeps working.</li>
               </ul></section><input type="hidden" name="terms" value="${termsKey(opts.terms)}" />`
           : opts.given && canPay(opts.given)
             ? html`<section class="card"><p style="font-size:15px">${freeText(opts.given)}</p></section>`
             : ""}
-        <button class="btn btn-main btn-big" type="submit">Activate sticker</button>
+        <button class="btn btn-main btn-big" type="submit">${opts.terms?.days === 0 ? `Save and pay ${money(opts.terms.price, opts.terms.currency)}` : "Activate sticker"}</button>
+        ${opts.terms?.days === 0 ? html`<p class="muted" style="text-align:center">You pay on the next page. Nothing is charged before that.</p>` : ""}
       </form>
     </div>`
   );
@@ -454,7 +481,7 @@ export const editPage = (
     summary: { counts: Record<string, number>; lastViewAt: number | null };
     flash?: { kind: "ok" | "err"; text: string };
     transferUrl?: string;
-    /** Only right after activating, and only if never answered. */
+    /** Only right after activating or paying, and only if never answered. */
     offers?: Offers;
   }
 ) => {
@@ -487,7 +514,7 @@ export const editPage = (
 
         <aside class="stack">
           ${canPay(tag)
-            ? html`<section class="card stack"><div class="split"><h2>${freeState(tag) === "free" ? "Free period" : freeState(tag) === "refunded" ? "Payment refunded" : "Free period ended"}</h2>${isPaused(tag) ? html`<span class="pill wait">Paused</span>` : ""}</div>
+            ? html`<section class="card stack"><div class="split"><h2>${freeState(tag) === "free" ? "Free period" : freeState(tag) === "refunded" ? "Payment refunded" : freeState(tag) === "due" ? "Pay once to start" : "Free period ended"}</h2>${isPaused(tag) ? html`<span class="pill wait">Paused</span>` : ""}</div>
                 <p style="font-size:15px">${freeText(tag)}</p>
                 <div class="actions"><a class="btn ${freeState(tag) === "free" ? "btn-line" : "btn-main"}" href="/dashboard/${tag.id}/pay">Pay ${money(tag.keep_price ?? 0, tag.keep_currency)} once</a></div></section>`
             : freeState(tag) === "paid"
@@ -552,7 +579,7 @@ export const payPage = (user: User, tag: Tag, opts: { siteOrigin: string; keyId:
     { title: "Keep your sticker", siteOrigin: opts.siteOrigin, user, payment: true },
     html`<div class="stack" style="max-width:560px;margin:0 auto">
       ${crumbs(tag.vehicle_no || "Sticker")}
-      <h1>Keep your sticker</h1>
+      <div>${freeState(tag) === "due" ? html`<p class="muted" style="margin-bottom:6px;font-size:15px"><b>Step 2 of 2</b></p><h1>Pay once to start</h1>` : html`<h1>Keep your sticker</h1>`}</div>
       <section class="card stack">
         <div class="split" style="align-items:center"><span class="plate">${tag.vehicle_no || tag.id}</span><b style="font-size:26px">${price}</b></div>
         <p>${freeText(tag)}</p>
