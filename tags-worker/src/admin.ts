@@ -7,7 +7,7 @@ import { HTTPException } from "hono/http-exception";
 import { accountMessagePage } from "./account-views";
 import { partnerAccount } from "./partner-account";
 import { partnerHomePage } from "./partner-views";
-import { CHANNELS, createAdminDb, CUSTOMER_FILTERS, DEALS, type AdminTag, type CustomerFilter, type Deal, type Partner, saleRule, type Channel } from "./admin-db";
+import { NEW_CHANNELS, createAdminDb, CUSTOMER_FILTERS, DEALS, type AdminTag, type CustomerFilter, type Deal, type Partner, saleRule, type Channel } from "./admin-db";
 import {
   adminHomePage, batchesPage, batchPage, countriesPage, customerPage, customersPage, givePage, newBatchPage, newPartnerPage, ordersPage, partnerPage, partnersPage, stickersPage, teamPage,
   showNumber, showRange,
@@ -183,7 +183,7 @@ admin.get("/", async (c) => {
 admin.get("/batches", async (c) => {
   const channel = c.req.query("channel") ?? "";
   const all = await adb(c).listBatches();
-  return c.html(batchesPage(view(c), channel ? all.filter((b) => b.channel === channel) : all, channel));
+  return c.html(batchesPage(view(c), channel ? all.filter((b) => b.channel === channel) : all, channel, new Set(all.map((b) => b.channel))));
 });
 admin.get("/batches/new", need("create"), (c) => c.html(newBatchPage(view(c))));
 
@@ -192,7 +192,7 @@ admin.post("/batches", need("create"), async (c) => {
   const { errors, input } = readBatch(f, c.get("access").money, f.channel);
   if (f.channel === "free" && !c.get("access").money) errors.unshift("Free giveaway stickers need someone with money access, because they set a price.");
   const quantity = whole(f.quantity, 1, 500);
-  if (!CHANNELS.includes(f.channel as Channel)) errors.unshift("Choose where the stickers are going.");
+  if (!(NEW_CHANNELS as readonly string[]).includes(f.channel)) errors.unshift("Choose what the stickers are for.");
   if (quantity === null) errors.push("Enter a quantity from 1 to 500.");
   if (!["lime", "white", "green", "bike"].includes(f.theme)) errors.push("Choose a design.");
   if (errors.length || quantity === null) return c.html(newBatchPage(view(c, errors.join(" ")), f), 400);
