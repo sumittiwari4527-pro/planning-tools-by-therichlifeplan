@@ -17,7 +17,7 @@ import { currentUser } from "./auth";
 import { countryName, CURRENCIES, canSell, DEFAULT_MARKETS, ELSEWHERE, isCountry, PRODUCT_IDS, PRODUCTS, type Market } from "./markets";
 import { createDb, type User } from "./db";
 import type { Bindings, Env } from "./env";
-import { money as showMoney, rupees } from "./free-period";
+import { money as showMoney, periodLabel, periodOf, rupees } from "./free-period";
 import { checkRefunds } from "./refunds";
 import { remindersReady } from "./reminders";
 import { cleanEmail, cleanPhone, cleanText, TAG_ID_PATTERN, unsubscribeToken } from "./util";
@@ -63,7 +63,7 @@ const need = (what: "create" | "money" | "stickers" | "team") => async (c: Ctx, 
 admin.onError((err, c) => {
   if (err instanceof HTTPException) return err.getResponse();
   console.error(err);
-  const missing = /no such (table|column)/i.test(String(err));
+  const missing = /no such (table|column)|has no column named/i.test(String(err));
   return c.html(
     message(c, missing ? "One step left" : "Something went wrong", missing ? "The database update for the admin dashboard hasn't been run yet. Run: npm run db:migrate:remote" : "Please try again in a moment."),
     missing ? 503 : 500
@@ -144,22 +144,28 @@ const joinRanges = (list: number[]): { first: number; last: number }[] => {
   return out;
 };
 const numbersOf = (tags: AdminTag[]) => joinRanges(tags.flatMap((t) => (t.serial ? [t.serial] : [])));
-const FREE_MONTHS = ["0", "1", "2", "3", "6", "12"];
+/** "2" = two months, "3d" = three days, "0d" = pay first, "0" = no end date. */
+const FREE_FOR = /^(0|1|2|3|6|12|[0-7]d)$/;
 const readBatch = (f: BatchForm, money: boolean, channel: string) => {
   const errors: string[] = [];
   const customer = money ? paise(f.customer_price, 100_000) : 0;
   const mine = money ? paise(f.my_price, 100_000) : 0;
   if (customer === null || mine === null) errors.push("Prices must be amounts such as 199 or 149.50.");
   let months = 0;
+  let days: number | null = null;
   let keep = 0;
   let currency = "INR";
   if (channel === "free" && money) {
-    if (!FREE_MONTHS.includes(f.free_months)) errors.push("Choose how long the stickers are free.");
-    months = Number(f.free_months) || 0;
+    if (!FREE_FOR.test(f.free_months ?? "")) errors.push("Choose how long the stickers are free.");
+    if (FREE_FOR.test(f.free_months ?? "")) {
+      if (f.free_months.endsWith("d")) days = parseInt(f.free_months, 10);
+      else months = Number(f.free_months);
+    }
+    const ends = months > 0 || days !== null;
     const price = paise(f.keep_price, 100_000);
-    if (months && (!price || price < 100)) errors.push("Enter the price after the free period, at least 1.");
-    if (months) currency = (CURRENCIES as readonly string[]).includes(f.keep_currency) ? f.keep_currency : "INR";
-    keep = months ? price ?? 0 : 0;
+    if (ends && (!price || price < 100)) errors.push("Enter the price after the free period, at least 1.");
+    if (ends) currency = (CURRENCIES as readonly string[]).includes(f.keep_currency) ? f.keep_currency : "INR";
+    keep = ends ? price ?? 0 : 0;
   }
   const name = cleanText(f.name, 80);
   if (name.length < 2) errors.push("Give the batch a name.");
@@ -167,7 +173,7 @@ const readBatch = (f: BatchForm, money: boolean, channel: string) => {
   if ((f.contact_phone ?? "").trim() && !phone) errors.push("Their phone number doesn't look right.");
   return {
     errors,
-    input: { name, contact_name: cleanText(f.contact_name, 80), contact_phone: phone, note: cleanText(f.note, 300), customer_price: customer ?? 0, my_price: mine ?? 0, free_months: months, keep_price: keep, keep_currency: currency },
+    input: { name, contact_name: cleanText(f.contact_name, 80), contact_phone: phone, note: cleanText(f.note, 300), customer_price: customer ?? 0, my_price: mine ?? 0, free_months: months, free_days: days, keep_price: keep, keep_currency: currency },
   };
 };
 
@@ -232,7 +238,7 @@ admin.post("/batches/:id", need("create"), async (c) => {
   if (commission === null) errors.push("The commission must be an amount such as 40.");
   if (errors.length || commission === null) return renderBatch(c, errors.join(" "));
   await adb(c).updateBatch(b.id, { ...input, commission }, money);
-  await log(c, `Edited batch: ${input.name}${money && input.my_price !== b.my_price ? ` (you get ${rupees(b.my_price)} → ${rupees(input.my_price)})` : ""}${money && (input.free_months !== b.free_months || input.keep_price !== b.keep_price || input.keep_currency !== b.keep_currency) ? ` (free ${input.free_months || "no end"} months, then ${showMoney(input.keep_price, input.keep_currency)})` : ""}`);
+  await log(c, `Edited batch: ${input.name}${money && input.my_price !== b.my_price ? ` (you get ${rupees(b.my_price)} → ${rupees(input.my_price)})` : ""}${money && (input.free_months !== b.free_months || input.free_days !== b.free_days || input.keep_price !== b.keep_price || input.keep_currency !== b.keep_currency) ? ` (${periodLabel(input).toLowerCase()}${periodOf(input) ? `, ${showMoney(input.keep_price, input.keep_currency)}` : ""})` : ""}`);
   return c.redirect(`/admin/batches/${b.id}?done=saved`);
 });
 admin.post("/batches/:id/sold", need("money"), async (c) => {
@@ -377,19 +383,20 @@ admin.post("/partners/give", needMoney, async (c) => {
   const price = paise(f.customer_price, 100_000);
   const keeps = share(f.keeps, f.keeps_unit, price ?? 0);
   let commission: number | null = 0;
-  let free = { free_months: 0, keep_price: 0, keep_currency: "INR" };
+  let free: { free_months: number; free_days: number | null; keep_price: number; keep_currency: string } = { free_months: 0, free_days: null, keep_price: 0, keep_currency: "INR" };
   if (deal === "free") {
     const read = readBatch({ ...f, name: "free" }, true, "free");
     errors.push(...read.errors);
-    free = { free_months: read.input.free_months, keep_price: read.input.keep_price, keep_currency: read.input.keep_currency };
+    free = { free_months: read.input.free_months, free_days: read.input.free_days, keep_price: read.input.keep_price, keep_currency: read.input.keep_currency };
+    const ends = !!periodOf(free);
     commission = share(f.commission, f.commission_unit, free.keep_price);
     const percent = f.commission_unit === "percent" && Number(f.commission) > 0;
-    if (percent && free.free_months && free.keep_currency !== "INR") errors.push("A percentage works only when the customer pays in ₹. Type the commission in ₹ instead.");
-    else if (percent && free.free_months && commission === 0) errors.push(TOO_SMALL);
+    if (percent && ends && free.keep_currency !== "INR") errors.push("A percentage works only when the customer pays in ₹. Type the commission in ₹ instead.");
+    else if (percent && ends && commission === 0) errors.push(TOO_SMALL);
     if (commission === null) errors.push("The commission must be an amount such as 40, or a percentage up to 100. Leave it empty for none.");
-    if (percent && !free.free_months) commission = 1; // caught by the next check
-    if (commission && !free.free_months) errors.push("Commission is earned when a customer pays to keep the sticker, so choose a free period that ends.");
-    if (commission && free.free_months && free.keep_currency === "INR" && commission > free.keep_price) errors.push("The commission can't be more than the customer pays.");
+    if (percent && !ends) commission = 1; // caught by the next check
+    if (commission && !ends) errors.push("Commission is earned when a customer pays to keep the sticker, so choose a free period that ends.");
+    if (commission && ends && free.keep_currency === "INR" && commission > free.keep_price) errors.push("The commission can't be more than the customer pays.");
   } else if (!price || keeps === null) errors.push("Enter what the customer pays and what the partner keeps, such as 299 and 50, or 299 and 20%.");
   else if (f.keeps_unit === "percent" && Number(f.keeps) > 0 && !keeps) errors.push(TOO_SMALL);
   else if (keeps >= price) errors.push("The partner can't keep the whole price. Choose Free for customers if you want nothing.");

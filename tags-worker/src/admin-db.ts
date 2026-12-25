@@ -2,7 +2,6 @@
 import type { PartnerPaid } from "./partner-account";
 import type { Tag } from "./db";
 import type { Consent } from "./consent";
-import { EXTRA_DAYS } from "./free-period";
 import { PRODUCT_IDS, type Market } from "./markets";
 import { now, randomId } from "./util";
 
@@ -34,6 +33,8 @@ export type Batch = {
   returned: number;
   created_by: string;
   free_months: number;
+  /** Trial in days. null = free_months counts. 0 = the customer pays before using it. */
+  free_days: number | null;
   keep_price: number;
   keep_currency: string;
   partner_id: string | null;
@@ -49,7 +50,7 @@ export type PartnerPayment = { key: string; direction: "in" | "out"; amount: num
 export type PartnerActivity = { month: number; latest: { serial: number; activated_at: number }[] };
 export type NumberRange = { key: string; first: number; last: number };
 export type RangeTag = { serial: number; blocked: number; activated: number; channel: string; batch: string; partner: string | null };
-export type BatchInput = Pick<Batch, "name" | "contact_name" | "contact_phone" | "note" | "customer_price" | "my_price" | "free_months" | "keep_price" | "keep_currency">;
+export type BatchInput = Pick<Batch, "name" | "contact_name" | "contact_phone" | "note" | "customer_price" | "my_price" | "free_months" | "free_days" | "keep_price" | "keep_currency">;
 export type Payment = { id: number; batch_id: string; amount: number; note: string; created_by: string; created_at: number; cancelled_at: number | null };
 export type Staff = { email: string; role: "admin" | "manager"; can_create: number; can_money: number; can_stickers: number; added_by: string; created_at: number };
 export type Refund = { id: string; payment_id: string; order_id: string; tag_id: string | null; amount: number; currency: string; amount_inr: number; full: number; created_at: number };
@@ -133,7 +134,7 @@ const CUSTOMERS = `WITH mail AS (
   ), has AS (
     -- phone comes from the newest sticker that has one (SQLite takes it from the MAX row)
     SELECT h.key, t.phone, MAX(CASE WHEN t.phone != '' THEN t.updated_at END), COUNT(*) AS stickers,
-      SUM(t.status = 'active' AND t.blocked_at IS NULL AND t.refunded_at IS NULL AND (t.paid_at IS NOT NULL OR t.free_until IS NULL OR t.free_until + ${EXTRA_DAYS * 86_400_000} > unixepoch() * 1000)) AS active,
+      SUM(t.status = 'active' AND t.blocked_at IS NULL AND t.refunded_at IS NULL AND (t.paid_at IS NOT NULL OR t.free_until IS NULL OR t.free_until + t.extra_days * 86400000 > unixepoch() * 1000)) AS active,
       SUM(t.paid_at IS NULL AND t.refunded_at IS NULL AND COALESCE(t.free_until, 0) > unixepoch() * 1000) AS on_free,
       SUM(t.paid_at IS NULL AND (t.refunded_at IS NOT NULL OR (t.free_until IS NOT NULL AND t.free_until <= unixepoch() * 1000))) AS unpaid,
       SUM(CASE WHEN k.paid_at IS NOT NULL THEN ${INR("k")} ELSE 0 END) AS kept
@@ -361,10 +362,10 @@ export const createAdminDb = (db: D1Database) => ({
     await db.batch([
       db
         .prepare(
-          `INSERT INTO batches (id, name, channel, theme, quantity, created_at, contact_name, contact_phone, note, customer_price, my_price, created_by, free_months, keep_price, keep_currency)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO batches (id, name, channel, theme, quantity, created_at, contact_name, contact_phone, note, customer_price, my_price, created_by, free_months, keep_price, keep_currency, free_days)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
-        .bind(id, input.name, input.channel, input.theme, input.quantity, ts, input.contact_name, input.contact_phone, input.note, input.customer_price, input.my_price, input.created_by, input.free_months, input.keep_price, input.keep_currency),
+        .bind(id, input.name, input.channel, input.theme, input.quantity, ts, input.contact_name, input.contact_phone, input.note, input.customer_price, input.my_price, input.created_by, input.free_months, input.keep_price, input.keep_currency, input.free_days),
       // Takes the next numbers. All of this is one transaction, so two batches can never share one.
       db.prepare("UPDATE sticker_counter SET last = last + ?").bind(input.quantity),
       // One statement for any size: the IDs travel as a JSON list.
@@ -380,9 +381,9 @@ export const createAdminDb = (db: D1Database) => ({
   async updateBatch(id: string, input: BatchInput & { commission: number }, money: boolean) {
     await db
       .prepare(
-        `UPDATE batches SET name = ?, contact_name = ?, contact_phone = ?, note = ?${money ? ", customer_price = ?, my_price = ?, free_months = ?, keep_price = ?, keep_currency = ?, commission = ?" : ""} WHERE id = ?`
+        `UPDATE batches SET name = ?, contact_name = ?, contact_phone = ?, note = ?${money ? ", customer_price = ?, my_price = ?, free_months = ?, free_days = ?, keep_price = ?, keep_currency = ?, commission = ?" : ""} WHERE id = ?`
       )
-      .bind(input.name, input.contact_name, input.contact_phone, input.note, ...(money ? [input.customer_price, input.my_price, input.free_months, input.keep_price, input.keep_currency, input.commission] : []), id)
+      .bind(input.name, input.contact_name, input.contact_phone, input.note, ...(money ? [input.customer_price, input.my_price, input.free_months, input.free_days, input.keep_price, input.keep_currency, input.commission] : []), id)
       .run();
   },
   async setSold(id: string, sold: number, returned: number) {
@@ -536,7 +537,7 @@ export const createAdminDb = (db: D1Database) => ({
    * Gives a range of stock to a partner: a new batch holds the deal, and the stickers move into it.
    * All or nothing. If any sticker was given, turned off or (for free deals) activated a moment ago, nothing happens.
    */
-  async giveStickers(g: { partner: Partner; first: number; last: number; deal: Deal; customer_price: number; my_price: number; commission: number; free_months: number; keep_price: number; keep_currency: string; name: string; note: string; by: string }) {
+  async giveStickers(g: { partner: Partner; first: number; last: number; deal: Deal; customer_price: number; my_price: number; commission: number; free_months: number; free_days: number | null; keep_price: number; keep_currency: string; name: string; note: string; by: string }) {
     const ts = now();
     const id = `b_${new Date(ts).toISOString().slice(0, 10).replace(/-/g, "")}_${randomId(5)}`;
     const count = g.last - g.first + 1;
@@ -544,13 +545,13 @@ export const createAdminDb = (db: D1Database) => ({
     const results = await db.batch([
       db
         .prepare(
-          `INSERT INTO batches (id, name, channel, theme, quantity, created_at, contact_name, contact_phone, note, customer_price, my_price, created_by, free_months, keep_price, keep_currency, partner_id, commission)
-           SELECT ?1, ?2, ?3, MIN(tags.theme), COUNT(*), ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15
+          `INSERT INTO batches (id, name, channel, theme, quantity, created_at, contact_name, contact_phone, note, customer_price, my_price, created_by, free_months, keep_price, keep_currency, partner_id, commission, free_days)
+           SELECT ?1, ?2, ?3, MIN(tags.theme), COUNT(*), ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?19
            FROM tags JOIN batches b ON b.id = tags.batch_id
            WHERE tags.serial BETWEEN ?16 AND ?17 AND b.channel = 'stock' AND tags.blocked_at IS NULL${g.deal === "free" ? ` AND NOT ${ACTIVATED}` : ""}
            HAVING COUNT(*) = ?18`
         )
-        .bind(id, g.name, DEALS[g.deal], ts, g.partner.name, g.partner.phone, g.note, g.customer_price, g.my_price, g.by, g.free_months, g.keep_price, g.keep_currency, g.partner.id, g.commission, g.first, g.last, count),
+        .bind(id, g.name, DEALS[g.deal], ts, g.partner.name, g.partner.phone, g.note, g.customer_price, g.my_price, g.by, g.free_months, g.keep_price, g.keep_currency, g.partner.id, g.commission, g.first, g.last, count, g.free_days),
       db
         .prepare(
           `UPDATE batches SET quantity = quantity - (SELECT COUNT(*) FROM tags WHERE serial BETWEEN ?2 AND ?3 AND batch_id = batches.id)

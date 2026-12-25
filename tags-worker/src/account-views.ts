@@ -1,7 +1,7 @@
 import { html, raw } from "hono/html";
 import type { OrderSummary, Tag, TagDetails, User } from "./db";
 import { CONSENT_NOTE, CONSENT_QUESTION, consentLabel, type ConsentState } from "./consent";
-import { canPay, EXTRA_DAYS, freeState, freeUntil, isPaused, lastExtraDay, lastFreeDay, money, monthsText, zone, type Terms } from "./free-period";
+import { canPay, EXTRA_DAYS, freeState, freeUntil, isPaused, lastExtraDay, lastFreeDay, money, periodText, zone, type Terms } from "./free-period";
 import { ICON } from "./views";
 
 /**
@@ -236,10 +236,12 @@ const stickerPageUrl = (siteOrigin: string, ids: string[], theme: string) =>
 const freeText = (t: Tag) => {
   const price = money(t.keep_price ?? 0, t.keep_currency);
   switch (freeState(t)) {
+    case "due":
+      return `Pay ${price} once to turn on Call, WhatsApp and Email.${t.emergency_enabled ? " Your emergency contact already works." : ""}`;
     case "free":
       return `Free until ${lastFreeDay(t.free_until!, t.time_zone)}, then ${price} once to keep using it.`;
     case "extra":
-      return `Your free period has ended. Pay ${price} once by ${lastExtraDay(t.free_until!, t.time_zone)} to keep your contact buttons on.`;
+      return `Your free period has ended. Pay ${price} once by ${lastExtraDay(t.free_until!, t.time_zone, t.extra_days)} to keep your contact buttons on.`;
     case "ended":
       return `Your free period has ended, so Call, WhatsApp and Email are paused.${t.emergency_enabled ? " Your emergency contact still works." : ""} Pay ${price} once to turn them back on.`;
     case "refunded":
@@ -380,7 +382,7 @@ export const dashboardPage = (user: User, tags: Tag[], pending: PendingTag[], bu
 // ---------------------------------------------------------------- set up and edit
 
 /** What the customer was shown, checked again when they submit. */
-export const termsKey = (t: Terms) => `${t.months}:${t.price}:${t.currency}`;
+export const termsKey = (t: Terms) => `${t.days === null ? t.months : `${t.days}d`}:${t.price}:${t.currency}`;
 
 const checkbox = (name: string, checked: number, label: unknown) =>
   html`<label class="check"><input type="checkbox" name="${name}" value="1" ${checked ? "checked" : ""} /><span>${label}</span></label>`;
@@ -431,16 +433,23 @@ export const activatePage = (
         ${opts.token ? html`<input type="hidden" name="t" value="${opts.token}" />` : ""}
         ${detailsFields(values)}
         ${opts.terms
-          ? html`<section class="card stack"><h2>Free for ${monthsText(opts.terms.months)}</h2>
+          ? opts.terms.days === 0
+            ? html`<section class="card stack"><h2>Pay ${money(opts.terms.price, opts.terms.currency)} once to start</h2>
               <ul class="muted" style="margin:0;padding-left:18px;display:grid;gap:6px;font-size:15px">
-                <li>Free until <b>${lastFreeDay(freeUntil(Date.now(), opts.terms.months, opts.timeZone), opts.timeZone)}</b> if you activate today. You don't pay anything now.</li>
+                <li>Save your details first. You pay on the next page.</li>
+                <li>Call, WhatsApp and Email turn on as soon as you've paid. An emergency contact works straight away.</li>
+                <li>No yearly fee, and nothing is charged automatically.</li>
+              </ul></section><input type="hidden" name="terms" value="${termsKey(opts.terms)}" />`
+            : html`<section class="card stack"><h2>Free for ${periodText(opts.terms)}</h2>
+              <ul class="muted" style="margin:0;padding-left:18px;display:grid;gap:6px;font-size:15px">
+                <li>Free until <b>${lastFreeDay(freeUntil(Date.now(), opts.terms, opts.timeZone), opts.timeZone)}</b> if you activate today. You don't pay anything now.</li>
                 <li>To keep using it after that, pay <b>${money(opts.terms.price, opts.terms.currency)} once</b>. No yearly fee, and nothing is charged automatically.</li>
-                <li>If you don't pay, Call, WhatsApp and Email pause ${EXTRA_DAYS} days later. Your emergency contact keeps working.</li>
+                <li>If you don't pay, Call, WhatsApp and Email pause ${opts.terms.days === null ? `${EXTRA_DAYS} days later` : "after that day"}. Your emergency contact keeps working.</li>
               </ul></section><input type="hidden" name="terms" value="${termsKey(opts.terms)}" />`
           : opts.given && canPay(opts.given)
             ? html`<section class="card"><p style="font-size:15px">${freeText(opts.given)}</p></section>`
             : ""}
-        <button class="btn btn-main btn-big" type="submit">Activate sticker</button>
+        <button class="btn btn-main btn-big" type="submit">${opts.terms?.days === 0 ? "Save and pay" : "Activate sticker"}</button>
       </form>
     </div>`
   );
@@ -487,7 +496,7 @@ export const editPage = (
 
         <aside class="stack">
           ${canPay(tag)
-            ? html`<section class="card stack"><div class="split"><h2>${freeState(tag) === "free" ? "Free period" : freeState(tag) === "refunded" ? "Payment refunded" : "Free period ended"}</h2>${isPaused(tag) ? html`<span class="pill wait">Paused</span>` : ""}</div>
+            ? html`<section class="card stack"><div class="split"><h2>${freeState(tag) === "free" ? "Free period" : freeState(tag) === "refunded" ? "Payment refunded" : freeState(tag) === "due" ? "Pay once to start" : "Free period ended"}</h2>${isPaused(tag) ? html`<span class="pill wait">Paused</span>` : ""}</div>
                 <p style="font-size:15px">${freeText(tag)}</p>
                 <div class="actions"><a class="btn ${freeState(tag) === "free" ? "btn-line" : "btn-main"}" href="/dashboard/${tag.id}/pay">Pay ${money(tag.keep_price ?? 0, tag.keep_currency)} once</a></div></section>`
             : freeState(tag) === "paid"
@@ -552,7 +561,7 @@ export const payPage = (user: User, tag: Tag, opts: { siteOrigin: string; keyId:
     { title: "Keep your sticker", siteOrigin: opts.siteOrigin, user, payment: true },
     html`<div class="stack" style="max-width:560px;margin:0 auto">
       ${crumbs(tag.vehicle_no || "Sticker")}
-      <h1>Keep your sticker</h1>
+      <h1>${freeState(tag) === "due" ? "Pay once to start" : "Keep your sticker"}</h1>
       <section class="card stack">
         <div class="split" style="align-items:center"><span class="plate">${tag.vehicle_no || tag.id}</span><b style="font-size:26px">${price}</b></div>
         <p>${freeText(tag)}</p>

@@ -444,3 +444,63 @@ test("create stickers: four types only, and older batches keep working", async (
   assert.match((await owner.get("/admin/batches/soc")).text, /Society or company[\s\S]*10 × ₹50/);
   assert.match((await owner.get("/admin/batches?channel=society")).text, /Green Park/);
 });
+
+test("trials in days: 0 to 7 days, no extra days, and 0 means pay before using it", async () => {
+  const terms = (d) => ({ channel: "free", free_months: `${d}d`, keep_price: "99", keep_currency: "INR" });
+  const until = (id) => app.db.query(`SELECT free_until AS f, extra_days AS x, activated_at AS a FROM tags WHERE id = '${id}'`)[0];
+  const meera = await app.person("meera@example.com");
+
+  // 3 days: works until the customer's midnight, then pauses at once.
+  const three = await batch(terms(3));
+  const id = three.stickers[0];
+  assert.match(await app.scan(id), /Free for 3 days[\s\S]*₹99 once/);
+  assert.match((await meera.get(`/activate/${id}`)).text, /Free for 3 days[\s\S]*pause after that day/);
+  assert.equal((await meera.post(`/activate/${id}`, details({ terms: "3:9900:INR" }))).status, 400, "3 months isn't 3 days");
+  assert.equal((await meera.post(`/activate/${id}`, details({ terms: "3d:9900:INR" }))).status, 302);
+  const t = until(id);
+  assert.equal(t.x, 0);
+  assert.ok(t.f - t.a > 3 * DAY && t.f - t.a <= 4 * DAY);
+  assert.match(await app.scan(id), /Call owner/);
+  const mails = () => app.emails.filter((e) => e.to[0] === "meera@example.com");
+  await app.hourly();
+  assert.equal(mails().length, 0, "no week-before email for a short trial");
+  app.db.sql(`UPDATE tags SET free_until = ${Date.now() + 3 * 3_600_000} WHERE id = '${id}'`);
+  await app.hourly();
+  assert.match(mails()[0].subject, /last free day/);
+  app.db.sql(`UPDATE tags SET free_until = ${Date.now() - 60_000} WHERE id = '${id}'`);
+  assert.match(await app.scan(id), /Contact options are paused/);
+  await app.hourly();
+  assert.equal(mails().length, 1);
+
+  // 0 days: details first, then pay, and only the emergency contact works until then.
+  const zero = await batch(terms(0));
+  const z = zero.stickers[0];
+  assert.match(await app.scan(z), /Pay ₹99 once<\/b> to start/);
+  assert.match((await meera.get(`/activate/${z}`)).text, /Save and pay/);
+  const done = await meera.post(`/activate/${z}`, details({ terms: "0d:9900:INR" }));
+  assert.match(done.to, new RegExp(`/dashboard/${z}/pay$`));
+  assert.match((await meera.get(`/dashboard/${z}/pay`)).text, /Pay once to start[\s\S]*turn on Call/);
+  const waiting = await app.scan(z);
+  assert.doesNotMatch(waiting, /9811112222/);
+  assert.match(waiting, /tel:\+919800000009/);
+  for (const path of ["/dashboard", `/dashboard/${z}`, `/admin/stickers?q=${z}`, `/admin/batches/${zero.id}`]) assert.doesNotMatch((await (path.startsWith("/admin") ? owner : meera).get(path)).text, /1970/);
+  const { orderId } = JSON.parse((await meera.post(`/dashboard/${z}/pay/order`)).text);
+  await app.webhook(app.pay(orderId));
+  assert.match(await app.scan(z), /Call owner/);
+
+  // Editing keeps the choice, and months still have their 7 extra days.
+  assert.match((await owner.get(`/admin/batches/${three.id}`)).text, /value="3d" selected/);
+  const months = await batch({ ...terms(0), free_months: "1" });
+  await meera.post(`/activate/${months.stickers[0]}`, details({ terms: "1:9900:INR" }));
+  assert.equal(until(months.stickers[0]).x, 7);
+  assert.equal((await owner.post("/admin/batches", { name: "Bad", theme: "lime", quantity: "1", ...terms(8) })).status, 400);
+  assert.equal((await owner.post("/admin/batches", { name: "Bad", theme: "lime", quantity: "1", ...terms(0), keep_price: "" })).status, 400);
+
+  // The same choice when giving to a partner, with commission.
+  const stock = await batch({ channel: "stock" });
+  const n = app.db.query(`SELECT serial AS n FROM tags WHERE id = '${stock.stickers[0]}'`)[0].n;
+  const partner = (await owner.post("/admin/partners", { name: "Day Shop", kind: "shop" })).to.match(/p_\w+/)[0];
+  assert.equal((await owner.post("/admin/partners/give", { partner, from: String(n), deal: "free", ...terms(2), commission: "10", commission_unit: "percent" })).status, 302);
+  assert.match((await owner.get(`/admin/partners/${partner}`)).text, /Free for 2 days, commission ₹10/);
+  assert.match(await app.scan(stock.stickers[0]), /Free for 2 days/);
+});

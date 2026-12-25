@@ -1,6 +1,6 @@
 import { html, raw } from "hono/html";
 import type { Tag, TagDetails } from "./db";
-import { money, monthsText, type Terms } from "./free-period";
+import { money, periodText, type Terms } from "./free-period";
 import { whatsappDigits } from "./util";
 
 const STYLE = raw(`<style>
@@ -132,7 +132,7 @@ export const notActivatedPage = (tagId: string, accountOrigin: string, terms: Te
         <div class="hero">${brand}<h1>This sticker isn't set up yet</h1><p>The owner hasn't added their contact details.</p></div>
         <div class="body">
           <p class="note" style="font-size:15px;margin:0">Is this your sticker? Set it up in under a minute: sign in with Google and add your vehicle number and phone.</p>
-          ${terms ? html`<div class="box note" style="font-size:15px;color:var(--ink)"><b>Free for ${monthsText(terms.months)}</b>, then ${money(terms.price, terms.currency)} once to keep using it. You don't pay anything now.</div>` : ""}
+          ${terms?.days === 0 ? html`<div class="box note" style="font-size:15px;color:var(--ink)"><b>Pay ${money(terms.price, terms.currency)} once</b> to start using it. No yearly fee.</div>` : terms ? html`<div class="box note" style="font-size:15px;color:var(--ink)"><b>Free for ${periodText(terms)}</b>, then ${money(terms.price, terms.currency)} once to keep using it. You don't pay anything now.</div>` : ""}
           <a class="btn btn-green" href="${accountOrigin}/activate/${tagId}">Activate this sticker</a>
         </div>
       </div>

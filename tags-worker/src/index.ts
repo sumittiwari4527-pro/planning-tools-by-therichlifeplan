@@ -552,11 +552,11 @@ app.post(`/activate/:id{${TAG_ID_PATTERN}}`, async (c) => {
   if (errors.length) {
     return c.html(activatePage(user, tag.id, details, { siteOrigin: c.env.SITE_ORIGIN, token, flash: { kind: "err", text: errors.join(" ") }, terms, given: tag, timeZone: geo(c).timeZone }), 400);
   }
-  if (!(await db(c).activateTag(tag.id, user.id, details, terms ? { until: freeUntil(Date.now(), terms.months, geo(c).timeZone), price: terms.price, currency: terms.currency } : undefined))) {
+  if (!(await db(c).activateTag(tag.id, user.id, details, terms ? { until: freeUntil(Date.now(), terms, geo(c).timeZone), price: terms.price, currency: terms.currency, days: terms.days } : undefined))) {
     return c.html(messagePage(c, "Already activated", "Someone activated this sticker a moment ago."), 409);
   }
   await db(c).rememberPlace({ tagId: tag.id, userId: user.id }, geo(c).country, geo(c).timeZone);
-  return c.redirect(`/dashboard/${tag.id}?activated=1`);
+  return c.redirect(terms?.days === 0 ? `/dashboard/${tag.id}/pay` : `/dashboard/${tag.id}?activated=1`);
 });
 
 // ------------------------------------------------------------------ dashboard (signed-in owners)

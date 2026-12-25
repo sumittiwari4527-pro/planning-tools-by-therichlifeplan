@@ -8,6 +8,7 @@ const DAY = 24 * HOUR;
 
 /**
  * When each email may go out, measured from free_until (the customer's own midnight).
+ * Trials counted in days are short, so they get only the last-day one.
  * They start at 10 in the morning there. If sending was down and a window has passed, that email is
  * skipped rather than sent late with the wrong message.
  */
@@ -24,7 +25,7 @@ const PER_RUN = 12;
 const DAILY_LIMIT = 95;
 const MAX_ATTEMPTS = 5;
 
-type Due = { id: string; vehicle_no: string; free_until: number; keep_price: number; keep_currency: string; time_zone: string; emergency_enabled: number; user_id: string; email: string; name: string | null };
+type Due = { id: string; vehicle_no: string; free_until: number; keep_price: number; keep_currency: string; extra_days: number; time_zone: string; emergency_enabled: number; user_id: string; email: string; name: string | null };
 
 export const remindersReady = (env: Bindings) => !!(env.RESEND_API_KEY && env.REMINDER_FROM);
 
@@ -36,7 +37,7 @@ export const writeReminder = (stage: Stage, stickers: Due[], accountOrigin: stri
   const it = many ? "them" : "it";
   const what = many ? `${stickers.length} parking stickers` : `parking sticker for ${one.vehicle_no}`;
   const freeDay = lastFreeDay(one.free_until, one.time_zone);
-  const pauseDay = lastExtraDay(one.free_until, one.time_zone);
+  const pauseDay = lastExtraDay(one.free_until, one.time_zone, one.extra_days);
   const emergency = stickers.some((s) => s.emergency_enabled) ? " Any emergency contact you added keeps working." : "";
   const text = {
     week: {
@@ -83,10 +84,10 @@ export const sendReminders = async (env: Bindings, at = Date.now()) => {
     if (room <= 0) break;
     const { results } = await db
       .prepare(
-        `SELECT t.id, t.vehicle_no, t.free_until, t.keep_price, t.keep_currency, t.time_zone, t.emergency_enabled, u.id AS user_id, u.email, u.name
+        `SELECT t.id, t.vehicle_no, t.free_until, t.keep_price, t.keep_currency, t.extra_days, t.time_zone, t.emergency_enabled, u.id AS user_id, u.email, u.name
          FROM tags t JOIN users u ON u.id = t.owner_id LEFT JOIN reminders r ON r.tag_id = t.id AND r.user_id = u.id AND r.stage = ?1
          WHERE t.free_until IS NOT NULL AND t.paid_at IS NULL AND t.free_until > ?2 AND t.free_until <= ?3
-           AND t.status = 'active' AND t.blocked_at IS NULL AND t.refunded_at IS NULL AND t.keep_price > 0
+           AND t.status = 'active' AND t.blocked_at IS NULL AND t.refunded_at IS NULL AND t.keep_price > 0${stage === "last_day" ? "" : " AND t.extra_days > 0"}
            AND (r.tag_id IS NULL OR (r.sent_at IS NULL AND r.attempts < ${MAX_ATTEMPTS}))
          ORDER BY t.free_until, u.id LIMIT 300`
       )
@@ -96,7 +97,7 @@ export const sendReminders = async (env: Bindings, at = Date.now()) => {
     // One email per person and end date, however many stickers they have.
     const groups = new Map<string, Due[]>();
     for (const row of results) {
-      const key = `${row.user_id}|${row.free_until}`;
+      const key = `${row.user_id}|${row.free_until}|${row.extra_days}`;
       groups.set(key, [...(groups.get(key) ?? []), row]);
     }
     for (const stickers of [...groups.values()].slice(0, room)) {

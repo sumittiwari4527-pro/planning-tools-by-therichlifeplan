@@ -3,7 +3,7 @@ import type { BatchStats, NumberRange, Partner, PartnerActivity, PartnerPayment 
 import { flashBox, shell } from "./account-views";
 import { DEAL_LABEL, date, progress, showNumber, showRanges, STYLE } from "./admin-views";
 import type { User } from "./db";
-import { money as cash, monthsText, rupees } from "./free-period";
+import { money as cash, periodLabel, periodOf, rupees } from "./free-period";
 import type { PartnerAccount } from "./partner-account";
 
 /** The same sums for both sides, in each side's words. */
@@ -34,7 +34,7 @@ export const partnerHomePage = (
 ) => {
   const deal = (b: BatchStats) =>
     b.channel === "free"
-      ? `${b.free_months ? `Free for ${monthsText(b.free_months)}, then ${cash(b.keep_price, b.keep_currency)} to keep it.` : "Always free for customers."}${b.commission ? ` You earn ${rupees(b.commission)} when a customer pays.` : ""}`
+      ? `${!periodOf(b) ? "Always free for customers." : b.free_days === 0 ? `Customer pays ${cash(b.keep_price, b.keep_currency)} online to start using it.` : `${periodLabel(b)}, then ${cash(b.keep_price, b.keep_currency)} to keep it.`}${b.commission ? ` You earn ${rupees(b.commission)} when a customer pays.` : ""}`
       : `Sell for ${rupees(b.customer_price)}, you keep ${rupees(b.customer_price - b.my_price)}.`;
   return shell(
     { title: "Partner", siteOrigin, user, admin: !!preview },
@@ -45,7 +45,7 @@ export const partnerHomePage = (
       ${batches.length ? html`<p class="muted">A sticker counts when the customer activates it, so ask them to scan it and set it up straight away.</p>` : ""}
       <div class="two"><div class="stack">
         <section class="stack"><h2>Your stickers</h2>${batches.some((b) => b.quantity) ? html`<div class="rows">${batches.filter((b) => b.quantity).map((b) => html`<div class="row"><div><b>${showRanges(numbers.filter((r) => r.key === b.id))}</b><p class="muted">${DEAL_LABEL[b.channel] ?? ""} · given ${date(b.created_at)}<br />${deal(b)}</p></div>
-          ${progress(b.activated, b.quantity)}<div class="nums"><span><b>${b.quantity}</b> given</span><span><b>${b.activated}</b> activated</span><span><b>${b.quantity - b.activated - b.blocked}</b> left</span>${b.blocked ? html`<span><b>${b.blocked}</b> turned off</span>` : ""}${b.channel === "free" && b.free_months ? html`<span><b>${b.kept}</b> paid to keep</span>` : ""}</div></div>`)}</div>` : html`<div class="card empty"><h3>No stickers yet</h3><p class="muted">They show here as soon as they're given to you.</p></div>`}</section>
+          ${progress(b.activated, b.quantity)}<div class="nums"><span><b>${b.quantity}</b> given</span><span><b>${b.activated}</b> activated</span><span><b>${b.quantity - b.activated - b.blocked}</b> left</span>${b.blocked ? html`<span><b>${b.blocked}</b> turned off</span>` : ""}${b.channel === "free" && periodOf(b) ? html`<span><b>${b.kept}</b> paid to keep</span>` : ""}</div></div>`)}</div>` : html`<div class="card empty"><h3>No stickers yet</h3><p class="muted">They show here as soon as they're given to you.</p></div>`}</section>
         ${activity.latest.length ? html`<section class="card stack"><h2>Latest activations</h2><div class="list">${activity.latest.map((t) => html`<div><span>Sticker ${showNumber(t.serial)}</span><span class="muted">${date(t.activated_at)}</span></div>`)}</div></section>` : ""}
       </div>
       <aside class="stack first-on-phone">
