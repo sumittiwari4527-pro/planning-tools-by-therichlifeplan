@@ -1,7 +1,7 @@
 // Emails before a free period ends. Runs every hour (see "triggers" in wrangler.jsonc).
 // These are about the customer's own sticker, so they never contain offers.
 import type { Bindings } from "./env";
-import { EXTRA_DAYS, lastExtraDay, lastFreeDay, money } from "./free-period";
+import { EXTRA_DAYS, freeUntil, lastExtraDay, lastFreeDay, money } from "./free-period";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -17,7 +17,9 @@ export const STAGES = {
   last_day: { from: -14 * HOUR, to: 0 },
   pausing: { from: (EXTRA_DAYS - 1) * DAY - 14 * HOUR, to: EXTRA_DAYS * DAY },
 } as const;
-export type Stage = keyof typeof STAGES;
+/** "start" goes to someone who saved their details but hasn't paid (0 days free), on the next day from 10 in the morning. */
+export type Stage = keyof typeof STAGES | "start";
+const endOfNextDay = (t: Due) => freeUntil(t.activated_at, { months: 0, days: 1 }, t.time_zone);
 
 /** Emails per hourly run. Keeps one run inside Cloudflare's free limit of 50 outside calls. */
 const PER_RUN = 12;
@@ -25,7 +27,7 @@ const PER_RUN = 12;
 const DAILY_LIMIT = 95;
 const MAX_ATTEMPTS = 5;
 
-type Due = { id: string; vehicle_no: string; free_until: number; keep_price: number; keep_currency: string; extra_days: number; time_zone: string; emergency_enabled: number; user_id: string; email: string; name: string | null };
+type Due = { id: string; vehicle_no: string; free_until: number; activated_at: number; keep_price: number; keep_currency: string; extra_days: number; time_zone: string; emergency_enabled: number; user_id: string; email: string; name: string | null };
 
 export const remindersReady = (env: Bindings) => !!(env.RESEND_API_KEY && env.REMINDER_FROM);
 
@@ -55,10 +57,15 @@ export const writeReminder = (stage: Stage, stickers: Due[], accountOrigin: stri
       lead: `The free period for your ${what} has ended. After ${pauseDay}, people who scan ${it} won't be able to call, message or email you.`,
       after: `To keep the buttons on, pay once.${emergency} You can also pay later to turn them back on.`,
     },
+    start: {
+      subject: many ? "One step left to turn on your stickers" : `${one.vehicle_no}: one step left to turn on your sticker`,
+      lead: `You saved the details for your ${what}, but Call, WhatsApp and Email aren't on yet. Pay once to turn ${it} on. There's no yearly fee.`,
+      after: "Changed your mind? You don't need to do anything, and nothing is charged. We won't send this again.",
+    },
   }[stage];
   const rows = stickers.slice(0, 20).map((s) => ({ label: s.vehicle_no || s.id, price: money(s.keep_price, s.keep_currency), url: `${accountOrigin}/dashboard/${s.id}/pay` }));
   const more = stickers.length > rows.length ? `The other ${stickers.length - rows.length} are in your account: ${accountOrigin}/dashboard` : "";
-  const why = "You're getting this because you activated a free sticker with this Google account. Questions? Just reply.";
+  const why = "You're getting this because you set up a parking sticker with this Google account. Questions? Just reply.";
   return {
     subject: text.subject,
     text: [text.lead, ...rows.map((r) => `${r.label}: pay ${r.price} once\n${r.url}`), more, text.after, why, "RichLifeTools"].filter(Boolean).join("\n\n"),
@@ -80,23 +87,29 @@ export const sendReminders = async (env: Bindings, at = Date.now()) => {
   let failed = 0;
 
   // Most urgent first, in case there are more than can go out today.
-  for (const stage of ["pausing", "last_day", "week"] as const) {
+  for (const stage of ["pausing", "last_day", "start", "week"] as const) {
     if (room <= 0) break;
+    // The first two filters use small indexes, so this stays cheap however many stickers there are.
+    const [when, from, to] =
+      stage === "start"
+        ? ["t.free_until = 1 AND t.activated_at > ?2 AND t.activated_at <= ?3", at - 2 * DAY, at - 10 * HOUR]
+        : ["t.free_until IS NOT NULL AND t.free_until > ?2 AND t.free_until <= ?3", at - STAGES[stage].to, at - STAGES[stage].from];
     const { results } = await db
       .prepare(
-        `SELECT t.id, t.vehicle_no, t.free_until, t.keep_price, t.keep_currency, t.extra_days, t.time_zone, t.emergency_enabled, u.id AS user_id, u.email, u.name
-         FROM tags t JOIN users u ON u.id = t.owner_id LEFT JOIN reminders r ON r.tag_id = t.id AND r.user_id = u.id AND r.stage = ?1
-         WHERE t.free_until IS NOT NULL AND t.paid_at IS NULL AND t.free_until > ?2 AND t.free_until <= ?3
-           AND t.status = 'active' AND t.blocked_at IS NULL AND t.refunded_at IS NULL AND t.keep_price > 0${stage === "last_day" ? "" : " AND t.extra_days > 0"}
+        `SELECT t.id, t.vehicle_no, t.free_until, t.activated_at, t.keep_price, t.keep_currency, t.extra_days, t.time_zone, t.emergency_enabled, u.id AS user_id, u.email, u.name
+         FROM tags t ${stage === "start" ? "INDEXED BY tags_waiting" : ""} JOIN users u ON u.id = t.owner_id LEFT JOIN reminders r ON r.tag_id = t.id AND r.user_id = u.id AND r.stage = ?1
+         WHERE ${when} AND t.paid_at IS NULL
+           AND t.status = 'active' AND t.blocked_at IS NULL AND t.refunded_at IS NULL AND t.keep_price > 0${stage === "last_day" || stage === "start" ? "" : " AND t.extra_days > 0"}
            AND (r.tag_id IS NULL OR (r.sent_at IS NULL AND r.attempts < ${MAX_ATTEMPTS}))
-         ORDER BY t.free_until, u.id LIMIT 300`
+         ORDER BY ${stage === "start" ? "t.activated_at" : "t.free_until"}, u.id LIMIT 300`
       )
-      .bind(stage, at - STAGES[stage].to, at - STAGES[stage].from)
+      .bind(stage, from, to)
       .all<Due>();
 
     // One email per person and end date, however many stickers they have.
     const groups = new Map<string, Due[]>();
     for (const row of results) {
+      if (stage === "start" && (at < endOfNextDay(row) - 14 * HOUR || at >= endOfNextDay(row))) continue;
       const key = `${row.user_id}|${row.free_until}|${row.extra_days}`;
       groups.set(key, [...(groups.get(key) ?? []), row]);
     }

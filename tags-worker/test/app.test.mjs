@@ -476,7 +476,10 @@ test("trials in days: 0 to 7 days, no extra days, and 0 means pay before using i
   const zero = await batch(terms(0));
   const z = zero.stickers[0];
   assert.match(await app.scan(z), /Pay ₹99 once<\/b> to start/);
-  assert.match((await meera.get(`/activate/${z}`)).text, /Save and pay/);
+  const form = (await meera.get(`/activate/${z}`)).text;
+  assert.match(form, /Step 1 of 2: your details[\s\S]*pay ₹99 once[\s\S]*name="vehicle_no"[\s\S]*<details class="card" >[\s\S]*name="show_call" value="1" checked[\s\S]*Save and pay ₹99/);
+  assert.match((await meera.post(`/activate/${z}`, details({ terms: "0d:9900:INR", emergency_phone: "12" }))).text, /<details class="card" open>/, "a mistake inside the folded part is visible");
+  assert.doesNotMatch((await meera.get(`/activate/${three.stickers[0]}`)).text, /Step 1 of 2/);
   const done = await meera.post(`/activate/${z}`, details({ terms: "0d:9900:INR" }));
   assert.match(done.to, new RegExp(`/dashboard/${z}/pay$`));
   assert.match((await meera.get(`/dashboard/${z}/pay`)).text, /Pay once to start[\s\S]*turn on Call/);
@@ -484,6 +487,21 @@ test("trials in days: 0 to 7 days, no extra days, and 0 means pay before using i
   assert.doesNotMatch(waiting, /9811112222/);
   assert.match(waiting, /tel:\+919800000009/);
   for (const path of ["/dashboard", `/dashboard/${z}`, `/admin/stickers?q=${z}`, `/admin/batches/${zero.id}`]) assert.doesNotMatch((await (path.startsWith("/admin") ? owner : meera).get(path)).text, /1970/);
+  // One email the next day, from 10 in the morning where they are, and never twice.
+  app.db.sql(`UPDATE tags SET time_zone = 'Asia/Kolkata' WHERE id = '${z}'`);
+  const istDay = Math.floor((Date.now() + 5.5 * 3_600_000) / DAY) * DAY - 5.5 * 3_600_000;
+  const sinceTen = Date.now() - istDay >= 10 * 3_600_000;
+  app.db.sql(`UPDATE tags SET activated_at = ${Date.now() - 5 * 3_600_000} WHERE id = '${z}'`);
+  await app.hourly();
+  assert.equal(mails().length, 1, "not within hours of setting it up");
+  app.db.sql(`UPDATE tags SET activated_at = ${istDay - 12 * 3_600_000} WHERE id = '${z}'`);
+  await app.hourly();
+  await app.hourly();
+  assert.equal(mails().length, sinceTen ? 2 : 1);
+  if (sinceTen) {
+    assert.match(mails()[1].subject, /one step left/);
+    assert.match(mails()[1].text, new RegExp(`Pay once[\\s\\S]*₹99[\\s\\S]*/dashboard/${z}/pay`));
+  }
   const { orderId } = JSON.parse((await meera.post(`/dashboard/${z}/pay/order`)).text);
   await app.webhook(app.pay(orderId));
   assert.match(await app.scan(z), /Call owner/);

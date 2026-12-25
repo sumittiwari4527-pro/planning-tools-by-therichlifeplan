@@ -702,7 +702,7 @@ const renderEdit = async (c: Ctx, flash?: { kind: "ok" | "err"; text: string }, 
     "transfer" in c.req.query()
       ? `${c.env.ACCOUNT_ORIGIN}/transfer/${tag.id}?t=${await transferToken(c.env.TAG_LINK_SECRET, tag.id, tag.token_version)}`
       : undefined;
-  const offers = "activated" in c.req.query() ? await offersFor(c, user) : undefined;
+  const offers = "activated" in c.req.query() || "paid" in c.req.query() ? await offersFor(c, user) : undefined;
   const summary = await db(c).scanSummary(tag.id, Date.now() - 30 * 86_400_000);
   return c.html(
     editPage(user, { ...tag, ...(values ?? {}) }, { publicUrl: `${c.env.TAG_ORIGIN}/${tag.id}`, siteOrigin: c.env.SITE_ORIGIN, summary, flash, transferUrl, offers: offers && !offers.state.email && !offers.state.whatsapp ? offers : undefined }),

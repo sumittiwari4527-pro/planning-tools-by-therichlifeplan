@@ -399,7 +399,7 @@ export const customersPage = (
 
 const SOURCE_LABEL: Record<string, string> = { activation: "After activating", account: "In their account", unsubscribe: "Unsubscribe link" };
 
-const REMINDER_LABEL: Record<string, string> = { week: "Week before", last_day: "Last day", pausing: "Before pausing" };
+const REMINDER_LABEL: Record<string, string> = { week: "Week before", last_day: "Last day", pausing: "Before pausing", start: "To finish paying" };
 
 const stickerState = (t: CustomerTag): [string, string] =>
   t.blocked_at ? ["wait", "Turned off by us"]
