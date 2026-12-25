@@ -2,6 +2,8 @@
 // Everything is vector, so print is sharp at any resolution. Used by the website and by
 // tags-worker/scripts/create-batch.mjs, so libraries are passed in instead of imported.
 
+import { sheetLayout } from "./stickerSheet.mjs";
+
 const PT = 72 / 25.4; // PDF points per mm
 const A4 = { w: 210, h: 297 };
 const BLEED = 3; // mm of extra colour around print-shop stickers
@@ -58,13 +60,17 @@ export const stickerSvg = (QRCode, { logo, designs, digits }, theme, url, number
 };
 
 /**
+ * mode "sheet": as many as fit on one print-shop sheet, with white space and cut marks between them, CMYK.
  * mode "home": A4 pages at actual size, several stickers per page, RGB for office and home printers.
  * mode "shop": one sticker per page at exact size with 3 mm bleed, trim marks set, CMYK with black QR.
  */
-export const stickersPdf = async ({ QRCode, PDFLib }, { logo, designs, digits }, stickers, theme, mode) => {
+export const stickersPdf = async ({ QRCode, PDFLib }, { logo, designs, digits }, stickers, theme, mode, sheet) => {
   const { PDFDocument, StandardFonts, rgb, cmyk } = PDFLib;
   const a = designs[theme];
-  const shop = mode === "shop";
+  const shop = mode !== "home"; // ink colours, and colour past the cut line
+  const layout = mode === "sheet" ? sheetLayout(a.mm, sheet) : null;
+  if (mode === "sheet" && !layout) throw new Error("No sticker fits on that sheet");
+  const bleed = layout?.bleed ?? BLEED;
   const shift = brandShift(a, stickers.some((s) => s.number));
   const doc = await PDFDocument.create();
   doc.setTitle(`Smart Parking Stickers (${a.label}, ${a.mm.w} x ${a.mm.h} mm)`);
@@ -73,7 +79,7 @@ export const stickersPdf = async ({ QRCode, PDFLib }, { logo, designs, digits },
   const scale = (a.mm.w / a.w) * PT;
 
   // The artwork is stored once in the file and reused, so 500 stickers stay a small, quick PDF.
-  const box = shop ? BLEED * PT : 0;
+  const box = shop ? bleed * PT : 0;
   const artW = a.mm.w * PT + 2 * box;
   const artH = a.mm.h * PT + 2 * box;
   const artDoc = await PDFDocument.create();
@@ -93,6 +99,34 @@ export const stickersPdf = async ({ QRCode, PDFLib }, { logo, designs, digits },
     paint(page, qrPath(QRCode, url, a.qr), left, top, a.qr.color);
     if (number) paint(page, numberPath(digits, a.number, number), left, top, a.number.fill);
   };
+
+  if (layout) {
+    const { cols, rows, perSheet, gap } = layout;
+    const stepX = a.mm.w + 2 * bleed + gap, stepY = a.mm.h + 2 * bleed + gap;
+    const x0 = (layout.w - cols * stepX + gap) / 2 + bleed, y0 = (layout.h - rows * stepY + gap) / 2 + bleed;
+    const black = cmyk(0, 0, 0, 1);
+    for (let i = 0; i < stickers.length; i += perSheet) {
+      const page = doc.addPage([layout.w * PT, layout.h * PT]);
+      const line = (x, y, w, h) => page.drawRectangle({ x: (x - (w ? 0 : 0.06)) * PT, y: (layout.h - y - h - (h ? 0 : 0.06)) * PT, width: (w || 0.12) * PT, height: (h || 0.12) * PT, color: black });
+      stickers.slice(i, i + perSheet).forEach((s, k) => {
+        const col = k % cols, row = Math.floor(k / cols);
+        const x = x0 + col * stepX, y = y0 + row * stepY;
+        draw(page, x * PT, (layout.h - y) * PT, s);
+        // Cut marks sit in the white space only. Marks of neighbours meet in the middle.
+        const long = 3, half = gap / 2;
+        const before = (n) => (n ? half : long), after = (n, last) => (n < last - 1 ? half : long);
+        for (const cx of [x, x + a.mm.w]) {
+          line(cx, y - bleed - before(row), 0, before(row));
+          line(cx, y + a.mm.h + bleed, 0, after(row, rows));
+        }
+        for (const cy of [y, y + a.mm.h]) {
+          line(x - bleed - before(col), cy, before(col), 0);
+          line(x + a.mm.w + bleed, cy, after(col, cols), 0);
+        }
+      });
+    }
+    return doc.save();
+  }
 
   if (shop) {
     const w = a.mm.w * PT, h = a.mm.h * PT, b = BLEED * PT;
