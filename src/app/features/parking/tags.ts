@@ -213,11 +213,11 @@ const oldDesignPdf = async (urls: string[], theme: ParkingTheme) => {
  * Downloads a print-ready PDF.
  * "home": A4 pages at actual size. "shop": one sticker per page, exact size, 3 mm bleed, CMYK (ticket designs only).
  */
-export const downloadStickersPdf = async (stickers: { id: string; url: string; number?: number }[], theme: StickerTheme, mode: "home" | "shop") => {
+export const downloadStickersPdf = async (stickers: { id: string; url: string; number?: number }[], theme: StickerTheme, mode: "home" | "shop" | "sheet", sheet?: { w: number; h: number }) => {
   let bytes: Uint8Array;
   if (isTicketDesign(theme)) {
     const [{ draw, art }, PDFLib] = await Promise.all([loadArt(), import("pdf-lib")]);
-    bytes = await draw.stickersPdf({ QRCode, PDFLib }, art, stickers, theme, mode);
+    bytes = await draw.stickersPdf({ QRCode, PDFLib }, art, stickers, theme, mode, sheet);
   } else {
     bytes = await oldDesignPdf(stickers.map((s) => s.url), theme);
   }
@@ -225,7 +225,7 @@ export const downloadStickersPdf = async (stickers: { id: string; url: string; n
   const link = document.createElement("a");
   link.href = href;
   const name = stickers.length > 1 ? `${stickers.length}-stickers` : stickers[0].id;
-  link.download = `smart-parking-${name}-${stickerLabel(theme).toLowerCase()}-${mode === "shop" ? "print-shop" : "A4"}.pdf`;
+  link.download = `smart-parking-${name}-${stickerLabel(theme).toLowerCase()}-${mode === "shop" ? "print-shop" : mode === "sheet" && sheet ? `sheet-${Math.round(sheet.w)}x${Math.round(sheet.h)}mm` : "A4"}.pdf`;
   document.body.appendChild(link);
   link.click();
   link.remove();

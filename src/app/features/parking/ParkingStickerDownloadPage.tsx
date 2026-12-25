@@ -13,6 +13,16 @@ import {
   TAG_MAX_QUANTITY,
   type StickerTheme,
 } from "./tags";
+import { sheetLayout } from "./stickerSheet.mjs";
+
+/** Common print-shop sheets in mm. "other" lets people type the size their shop gives them. */
+const SHEETS: Record<string, { label: string; w: number; h: number }> = {
+  "12x18": { label: "12 × 18 inch", w: 304.8, h: 457.2 },
+  "13x19": { label: "13 × 19 inch", w: 330.2, h: 482.6 },
+  a3: { label: "A3", w: 297, h: 420 },
+  a4: { label: "A4", w: 210, h: 297 },
+};
+const MAX_INCHES = 100;
 
 const TAG_ID = /^[2-9a-hjkmnp-z]{8}$/;
 const BATCH_MAX = 500; // same as the admin dashboard
@@ -35,8 +45,15 @@ export function ParkingStickerDownloadPage() {
   const themes: StickerTheme[] = [...(isTicketDesign(ordered) ? [] : [ordered]), ...TAG_DESIGNS.map((d) => d.theme)];
   const [theme, setTheme] = useState<StickerTheme>(ordered);
   const [preview, setPreview] = useState("");
-  const [saving, setSaving] = useState<"" | "home" | "shop">("");
+  const [saving, setSaving] = useState<"" | "home" | "shop" | "sheet">("");
   const [error, setError] = useState("");
+  const [sheetId, setSheetId] = useState("12x18");
+  const [other, setOther] = useState({ w: "", h: "" }); // inches
+  const inches = (v: string) => (Number(v) > 0 && Number(v) <= MAX_INCHES ? Number(v) * 25.4 : 0);
+  const sheet = SHEETS[sheetId] ?? { w: inches(other.w), h: inches(other.h) };
+  const layout = sheet.w && sheet.h ? sheetLayout(theme === "bike" ? { w: 45, h: 63 } : { w: 95, h: 57 }, sheet) : null;
+  const sheets = layout ? Math.ceil(tagIds.length / layout.perSheet) : 0;
+  const spare = layout ? sheets * layout.perSheet - tagIds.length : 0;
   const valid = tagsEnabled() && numbersOk && tagIds.length > 0 && tagIds.length <= (isBatch ? BATCH_MAX : TAG_MAX_QUANTITY) && tagIds.every((id) => TAG_ID.test(id));
 
   useEffect(() => {
@@ -51,11 +68,11 @@ export function ParkingStickerDownloadPage() {
     };
   }, [tagId, theme, valid, numbers]);
 
-  const download = async (mode: "home" | "shop") => {
+  const download = async (mode: "home" | "shop" | "sheet") => {
     setSaving(mode);
     setError("");
     try {
-      await downloadStickersPdf(tagIds.map((id, i) => ({ id, url: tagScanUrl(id), number: numbers[i] })), theme, mode);
+      await downloadStickersPdf(tagIds.map((id, i) => ({ id, url: tagScanUrl(id), number: numbers[i] })), theme, mode, mode === "sheet" ? { w: sheet.w, h: sheet.h } : undefined);
     } catch (pdfError) {
       console.error("Couldn't build the PDF", pdfError);
       setError("We couldn't make the PDF. Please try again.");
@@ -111,7 +128,7 @@ export function ParkingStickerDownloadPage() {
               >
                 <Printer size={17} /> {saving === "home" ? "Making PDF…" : tagIds.length > 1 ? `Print all ${tagIds.length} at home (A4 PDF)` : "Print at home (A4 PDF)"}
               </button>
-              {isTicketDesign(theme) && (
+              {isTicketDesign(theme) && tagIds.length === 1 && (
                 <button
                   type="button"
                   disabled={!preview || !!saving}
@@ -128,9 +145,45 @@ export function ParkingStickerDownloadPage() {
                 <Settings2 size={16} /> {isBatch ? "Back to batches" : "Back to dashboard"}
               </a>
             </div>
+            {isTicketDesign(theme) && tagIds.length > 1 && (
+              <section className="mx-auto mt-6 grid max-w-lg gap-4 rounded-2xl border border-[#dbe2ec] p-5 text-left">
+                <div>
+                  <h2 className="text-lg font-bold text-[#0f1523]">For a print shop</h2>
+                  <p className="mt-1 text-sm leading-6 text-[#6b7a99]">Ask the shop which sheet size their sticker printer uses.</p>
+                </div>
+                <label className="grid gap-1.5 text-sm font-semibold text-[#0f1523]">
+                  Sheet size
+                  <select value={sheetId} onChange={(e) => setSheetId(e.target.value)} className="min-h-12 w-full rounded-xl border border-[#cfd6e4] bg-white px-3 text-base font-normal">
+                    {Object.entries(SHEETS).map(([id, s]) => <option key={id} value={id}>{s.label}</option>)}
+                    <option value="other">Other size</option>
+                  </select>
+                </label>
+                {sheetId === "other" && (
+                  <div className="grid grid-cols-2 gap-3">
+                    {(["w", "h"] as const).map((side) => (
+                      <label key={side} className="grid gap-1.5 text-sm font-semibold text-[#0f1523]">
+                        {side === "w" ? "Width (inch)" : "Height (inch)"}
+                        <input type="number" inputMode="decimal" min="1" max={MAX_INCHES} step="0.01" value={other[side]} onChange={(e) => setOther({ ...other, [side]: e.target.value })} className="min-h-12 w-full rounded-xl border border-[#cfd6e4] px-3 text-base font-normal" />
+                      </label>
+                    ))}
+                  </div>
+                )}
+                <p className="text-sm leading-6 text-[#45516a]" aria-live="polite">
+                  {layout ? (
+                    <><b>{layout.perSheet} sticker{layout.perSheet === 1 ? "" : "s"} on each sheet</b>, with {layout.between} mm between cuts and thin cut marks. Your {tagIds.length} stickers need {sheets} sheet{sheets === 1 ? "" : "s"}{spare ? `, with room for ${spare} more` : ""}.</>
+                  ) : sheetId === "other" && !(sheet.w && sheet.h) ? `Enter both sizes, up to ${MAX_INCHES} inches.` : "A sticker doesn't fit on that size."}
+                </p>
+                <button type="button" disabled={!preview || !!saving || !layout} onClick={() => download("sheet")} className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#071421] px-6 py-3.5 text-sm font-bold text-white disabled:opacity-50 cursor-pointer">
+                  <Download size={17} /> {saving === "sheet" ? "Making PDF…" : "Download print sheet"}
+                </button>
+                <button type="button" disabled={!preview || !!saving} onClick={() => download("shop")} className="min-h-11 text-sm font-semibold text-[#45516a] underline underline-offset-4 disabled:opacity-50 cursor-pointer">
+                  {saving === "shop" ? "Making PDF…" : "One sticker per page instead"}
+                </button>
+              </section>
+            )}
             <div className="mx-auto mt-6 grid max-w-lg gap-2 rounded-2xl bg-[#f6f8fb] p-4 text-left text-sm leading-6 text-[#45516a]">
               <p><b>At home:</b> choose 100% or "Actual size" in the print window, not "Fit to page". On plain paper, tape the sticker inside your windscreen facing out.</p>
-              {isTicketDesign(theme) && <p><b>At a print shop:</b> the file is exact size ({TAG_DESIGNS.find((d) => d.theme === theme)?.size}) with 3 mm extra for cutting. Ask for waterproof vinyl.</p>}
+              {isTicketDesign(theme) && <p><b>At a print shop:</b> each sticker is {TAG_DESIGNS.find((d) => d.theme === theme)?.size} after cutting, with extra colour around it. Print at 100%. To use outside a car, ask for waterproof vinyl with a clear laminate on top.</p>}
             </div>
           </>
         )}

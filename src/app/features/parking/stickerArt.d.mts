@@ -25,5 +25,6 @@ export function stickersPdf(
   art: StickerArt,
   stickers: { url: string; number?: number }[],
   theme: string,
-  mode: "home" | "shop"
+  mode: "home" | "shop" | "sheet",
+  sheet?: { w: number; h: number }
 ): Promise<Uint8Array>;
