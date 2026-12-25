@@ -25,6 +25,8 @@ test("pages stay within their database budget with 5,000 customers", async (t) =
         CASE WHEN i <= 8000 THEN 'active' ELSE 'unactivated' END, 'V' || i, '+9198' || i, CASE WHEN i <= 8000 THEN 1 END, 1, 1 FROM k;
     INSERT INTO partners (id, name, kind, created_by, created_at) SELECT 'p' || id, name, 'shop', '', 1 FROM batches;
     UPDATE batches SET partner_id = 'p' || id WHERE id != 'b5';
+    UPDATE partners SET email = SUBSTR(id, 2) || '@example.com';
+    INSERT INTO partner_payments (partner_id, direction, amount, created_by, created_at) SELECT id, 'in', 100, '', 1 FROM partners;
     UPDATE batches SET channel = 'stock' WHERE id = 'b5';
     UPDATE tags SET serial = rowid, print_batch = batch_id WHERE batch_id IS NOT NULL;
     ${count(50_000)} INSERT INTO scans (tag_id, action, created_at) SELECT PRINTF('t%07d', i % 8000 + 1), 'view', i FROM k;`);
@@ -52,13 +54,14 @@ test("pages stay within their database budget with 5,000 customers", async (t) =
       await Promise.all([d.listOwnerTags("u5"), d.pendingTagsForEmail("c5@example.com"), d.ordersForEmail("c5@example.com"), d.consentState("u5"), d.ownPhone("u5")]);
     }],
     ["open one sticker", 200, () => d.scanSummary("t0000005", 0)],
+    ["partner's own page", 1_500, () => Promise.all([a.partnerByEmail("b7@example.com"), a.partnerBatches("pb7"), a.partnerNumbers("pb7"), a.partnerPayments("pb7"), a.partnerActivity("pb7", 0)])],
     // Admin pages may grow in line with customers, never faster.
-    ["admin overview", 100_000, () => Promise.all([a.totals(0), a.listBatches()])],
+    ["admin overview", 100_000, () => Promise.all([a.totals(0), a.listBatches(), a.allPaid()])],
     ["admin reminder check", 6_000, () => a.reminderHealth()],
     ["admin orders", 1_000, () => Promise.all([a.listOrders(31, 0), a.listRefunds(), a.refundTotal()])],
     ["admin batch", 500, () => a.getBatch("b5")],
-    ["admin partners", 150_000, () => Promise.all([a.listPartners(), a.listBatches(), a.readyNumbers(), a.partnerNumbers(), a.activatedStock()])],
-    ["admin one partner", 1_000, () => Promise.all([a.getPartner("pb7"), a.partnerBatches("pb7"), a.partnerNumbers("pb7")])],
+    ["admin partners", 150_000, () => Promise.all([a.listPartners(), a.listBatches(), a.readyNumbers(), a.partnerNumbers(), a.activatedStock(), a.allPaid()])],
+    ["admin one partner", 1_000, () => Promise.all([a.getPartner("pb7"), a.partnerBatches("pb7"), a.partnerNumbers("pb7"), a.partnerPayments("pb7")])],
     ["admin give stickers", 2_000, () => a.readyNumbers()],
     ["admin customers", 500_000, () => Promise.all([a.listCustomers("", "all", "", 31, 0), a.customerCounts(0), a.customerCountries()])],
     ["admin customer search", 300_000, () => a.listCustomers("name 77", "all", "", 31, 0)],
