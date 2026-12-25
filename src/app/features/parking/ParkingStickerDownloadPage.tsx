@@ -174,7 +174,7 @@ export function ParkingStickerDownloadPage() {
                   <legend className="mb-1.5 text-sm font-semibold text-[#0f1523]">Space between stickers</legend>
                   {([[false, "No space", "One cut separates two stickers. Quicker to cut."], [true, "With space", "Room to cut around each sticker."]] as const).map(([value, label, text]) => (
                     <label key={label} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-sm ${spaced === value ? "border-[#071421] bg-[#f6f8fb]" : "border-[#dbe2ec]"}`}>
-                      <input type="radio" name="spacing" checked={spaced === value} onChange={() => setSpaced(value)} className="mt-0.5 h-5 w-5 accent-[#071421]" />
+                      <input type="radio" name="spacing" checked={spaced === value} onChange={() => setSpaced(value)} className="mt-0.5 h-5 w-5 shrink-0 accent-[#071421]" />
                       <span><b className="text-[#0f1523]">{label}</b><br /><span className="text-[#6b7a99]">{text}</span></span>
                     </label>
                   ))}
