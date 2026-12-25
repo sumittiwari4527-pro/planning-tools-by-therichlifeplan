@@ -21,7 +21,7 @@ const batch = async (form) => {
 };
 
 test("a sticker can be activated once, shows its owner, and can be turned off", async () => {
-  const { stickers: [id] } = await batch({ channel: "shop" });
+  const { stickers: [id] } = await batch({ channel: "website" });
   assert.match(await app.scan(id), /isn't set up yet|isn&#39;t set up yet/);
   const asha = await app.person("asha@example.com");
   assert.match((await asha.post(`/activate/${id}`, details())).to, new RegExp(`/dashboard/${id}`));
@@ -82,7 +82,7 @@ test("countries: turning one off stops sales there, and stickers keep working", 
   const us = await store("US|");
   assert.deepEqual([us.currency, us.products.digital], ["USD", { on: true, price: 499 }]);
   assert.equal((await owner.post("/admin/countries", { country: "US", currency: "USD", on_digital: "1", price_digital: "0" })).status, 400);
-  const { stickers: [id] } = await batch({ channel: "shop" });
+  const { stickers: [id] } = await batch({ channel: "website" });
   const joe = await app.person("joe@example.com", "US|America/New_York");
   await joe.post(`/activate/${id}`, details());
   await owner.post("/admin/countries", { country: "US", currency: "USD", price_digital: "4.99" });
@@ -92,7 +92,7 @@ test("countries: turning one off stops sales there, and stickers keep working", 
 });
 
 test("offers: only a clear yes counts, and unsubscribing works without signing in", async () => {
-  const { stickers: [id] } = await batch({ channel: "shop" });
+  const { stickers: [id] } = await batch({ channel: "website" });
   const neha = await app.person("neha@example.com");
   await neha.post(`/activate/${id}`, details());
   const ask = (await neha.get(`/dashboard/${id}?activated=1`)).text;
@@ -433,4 +433,14 @@ test("a partner's share can be typed as a percentage, and is saved as whole rupe
   await bad({ ...free, commission: "150" }, /percentage up to 100/);
   await bad({ ...free, keep_price: "4.99", keep_currency: "USD" }, /only when the customer pays in ₹/);
   await bad({ ...free, free_months: "0", keep_price: "" }, /free period that ends/);
+});
+
+test("create stickers: four types only, and older batches keep working", async () => {
+  const page = (await owner.get("/admin/batches/new")).text;
+  assert.deepEqual([...page.matchAll(/name="channel" value="(\w+)"/g)].map((m) => m[1]), ["stock", "amazon", "free", "website"]);
+  assert.match(page, /value="stock" required checked/);
+  for (const channel of ["shop", "society", "other", "shop_paid", ""]) assert.equal((await owner.post("/admin/batches", { name: "Old type", theme: "lime", quantity: "1", channel })).status, 400);
+  app.db.sql("INSERT INTO batches (id, name, channel, theme, quantity, created_at, my_price) VALUES ('soc', 'Green Park', 'society', 'lime', 10, 1, 5000)");
+  assert.match((await owner.get("/admin/batches/soc")).text, /Society or company[\s\S]*10 × ₹50/);
+  assert.match((await owner.get("/admin/batches?channel=society")).text, /Green Park/);
 });

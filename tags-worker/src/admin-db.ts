@@ -8,6 +8,8 @@ import { now, randomId } from "./util";
 
 export const CHANNELS = ["stock", "amazon", "shop", "society", "free", "website", "other"] as const;
 export type Channel = (typeof CHANNELS)[number];
+/** What can be created now. Shops and societies are partners; the older types stay so past batches keep their rules. */
+export const NEW_CHANNELS = ["stock", "amazon", "free", "website"] as const satisfies readonly Channel[];
 /** What was agreed when stickers were given to a partner, and the channel their batch gets. */
 export const DEALS = { now: "shop_paid", later: "shop", free: "free" } as const;
 export type Deal = keyof typeof DEALS;
