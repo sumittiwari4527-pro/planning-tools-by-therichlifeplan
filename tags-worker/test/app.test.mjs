@@ -522,3 +522,18 @@ test("trials in days: 0 to 7 days, no extra days, and 0 means pay before using i
   assert.match((await owner.get(`/admin/partners/${partner}`)).text, /Free for 2 days, commission ₹10/);
   assert.match(await app.scan(stock.stickers[0]), /Free for 2 days/);
 });
+
+test("always free through a partner: no price, no commission, and the customer is never asked to pay", async () => {
+  const { stickers } = await batch({ channel: "stock" });
+  const n = app.db.query(`SELECT serial AS n FROM tags WHERE id = '${stickers[0]}'`)[0].n;
+  const partner = (await owner.post("/admin/partners", { name: "Free Giver", kind: "other" })).to.match(/p_\w+/)[0];
+  // The price and commission boxes are switched off, so the browser sends neither.
+  assert.equal((await owner.post("/admin/partners/give", { partner, from: String(n), deal: "free", free_months: "0" })).status, 302);
+  assert.match((await owner.get(`/admin/partners/${partner}`)).text, /Always free/);
+  assert.doesNotMatch(await app.scan(stickers[0]), /₹|Pay /);
+  const asha = await app.person("always-free@example.com");
+  assert.doesNotMatch((await asha.get(`/activate/${stickers[0]}`)).text, /₹/);
+  assert.match((await asha.post(`/activate/${stickers[0]}`, details())).to, /activated=1/);
+  assert.match(await app.scan(stickers[0]), /Call owner/);
+  assert.doesNotMatch((await asha.get(`/dashboard/${stickers[0]}`)).text, /₹/);
+});

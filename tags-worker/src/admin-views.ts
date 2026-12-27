@@ -159,14 +159,30 @@ const priceFields = (v: BatchForm) => html`
   <label class="field">You get per sticker (₹)<input type="number" name="my_price" min="0" max="100000" step="0.01" inputmode="decimal" value="${v.my_price ?? ""}" placeholder="150" /><small>After the shop's share or Amazon's fees. Used for your sales total.</small></label>`;
 const freeFields = (v: BatchForm) => html`
   <label class="field">How long are they free?<select name="free_months"><option value="">Choose one</option>${[["0d", "0 days, pay before using it"], ...[1, 2, 3, 4, 5, 6, 7].map((n) => [`${n}d`, `${n} day${n === 1 ? "" : "s"}`]), ["1", "1 month"], ["2", "2 months"], ["3", "3 months"], ["6", "6 months"], ["12", "12 months"], ["0", "Always free, no end date"]].map(([id, label]) => html`<option value="${id}" ${v.free_months === id ? "selected" : ""}>${label}</option>`)}</select><small>Starts when the customer activates the sticker.</small></label>
-  <label class="field">One-time price the customer pays<span style="display:flex;gap:8px"><select name="keep_currency" aria-label="Currency" style="width:96px;flex:none">${CURRENCIES.map((x) => html`<option ${(v.keep_currency || "INR") === x ? "selected" : ""}>${x}</option>`)}</select><input type="number" name="keep_price" min="1" max="100000" step="0.01" inputmode="decimal" value="${v.keep_price ?? ""}" placeholder="99" /></span><small>Paid once by the customer. They see it before they activate.</small></label>`;
+  <label class="field" data-ends>One-time price the customer pays<span style="display:flex;gap:8px"><select name="keep_currency" aria-label="Currency" style="width:96px;flex:none">${CURRENCIES.map((x) => html`<option ${(v.keep_currency || "INR") === x ? "selected" : ""}>${x}</option>`)}</select><input type="number" name="keep_price" min="1" max="100000" step="0.01" inputmode="decimal" value="${v.keep_price ?? ""}" placeholder="99" /></span><small>Paid once by the customer. They see it before they activate.</small></label>
+  <p class="muted" data-always hidden>Customers never pay for these, so there's no price or commission.</p>
+  <script>
+    (function () {
+      var form = document.currentScript.closest("form"), pick = form.elements.free_months;
+      function show() {
+        var ends = pick.value !== "" && pick.value !== "0";
+        form.querySelectorAll("[data-ends]").forEach(function (el) {
+          el.hidden = !ends;
+          el.querySelectorAll("input, select").forEach(function (x) { x.disabled = !ends; });
+        });
+        form.querySelector("[data-always]").hidden = pick.value !== "0";
+      }
+      pick.addEventListener("change", show);
+      document.addEventListener("DOMContentLoaded", show);
+    })();
+  </script>`;
 const whoFields = (v: BatchForm) => html`
   <label class="field">Batch name<input type="text" name="name" maxlength="80" required value="${v.name ?? ""}" placeholder="Sharma Auto, January" /></label>
   <label class="field">Who is it for? (optional)<input type="text" name="contact_name" maxlength="80" value="${v.contact_name ?? ""}" placeholder="Shop, society or person" /></label>
   <label class="field">Their phone (optional)<input type="tel" name="contact_phone" maxlength="20" value="${v.contact_phone ?? ""}" placeholder="+919876543210" /></label>
   <label class="field">Note (optional)<textarea class="note" name="note" rows="2" maxlength="300">${v.note ?? ""}</textarea></label>`;
 
-const commissionField = (v: BatchForm) => html`<label class="field">Commission per sticker (₹, optional)<input type="number" name="commission" min="0" max="100000" step="0.01" inputmode="decimal" value="${v.commission ?? ""}" placeholder="40" /><small>Earned only when a customer pays to keep the sticker.</small></label>`;
+const commissionField = (v: BatchForm) => html`<label class="field" data-ends>Commission per sticker (₹, optional)<input type="number" name="commission" min="0" max="100000" step="0.01" inputmode="decimal" value="${v.commission ?? ""}" placeholder="40" /><small>Earned only when a customer pays to keep the sticker.</small></label>`;
 const rangeFields = (v: BatchForm) => html`<div class="fields" style="grid-template-columns:1fr 1fr"><label class="field">From number<input type="text" name="from" inputmode="numeric" maxlength="9" required value="${v.from ?? ""}" placeholder="0031" /></label><label class="field">To number<input type="text" name="to" inputmode="numeric" maxlength="9" value="${v.to ?? ""}" placeholder="0060" /></label></div>`;
 
 const NEW_TEXT: Record<(typeof NEW_CHANNELS)[number], [string, string]> = {
@@ -292,7 +308,7 @@ export const newPartnerPage = (p: Page, v: BatchForm = {}) =>
     <form class="card stack" method="post" action="/admin/partners">${partnerFields(v)}<button class="btn btn-main btn-big" type="submit">Add partner</button></form></div>`);
 
 /** One number box with ₹ or % next to it. */
-const shareField = (label: string, name: "keeps" | "commission", v: BatchForm, help?: string) => html`<label class="field">${label}<span style="display:flex;gap:8px"><input type="number" name="${name}" min="0" max="100000" step="0.01" inputmode="decimal" value="${v[name] ?? ""}" style="min-width:0" /><select name="${name}_unit" aria-label="${label}: rupees or percent" style="width:72px;flex:none;padding-left:12px;padding-right:6px"><option value="amount">₹</option><option value="percent" ${v[`${name}_unit`] === "percent" ? "selected" : ""}>%</option></select></span>${help ? html`<small>${help}</small>` : ""}</label>`;
+const shareField = (label: string, name: "keeps" | "commission", v: BatchForm, help?: string) => html`<label class="field" ${name === "commission" ? "data-ends" : ""}>${label}<span style="display:flex;gap:8px"><input type="number" name="${name}" min="0" max="100000" step="0.01" inputmode="decimal" value="${v[name] ?? ""}" style="min-width:0" /><select name="${name}_unit" aria-label="${label}: rupees or percent" style="width:72px;flex:none;padding-left:12px;padding-right:6px"><option value="amount">₹</option><option value="percent" ${v[`${name}_unit`] === "percent" ? "selected" : ""}>%</option></select></span>${help ? html`<small>${help}</small>` : ""}</label>`;
 
 export const givePage = (p: Page, partners: Partner[], ready: NumberRange[], v: BatchForm) =>
   page(p, "Give stickers", "partners", html`<div class="stack narrow"><nav class="crumbs" aria-label="Breadcrumb"><a href="/admin/partners">← Partners</a></nav><h1>Give stickers</h1>
@@ -303,7 +319,7 @@ export const givePage = (p: Page, partners: Partner[], ready: NumberRange[], v: 
         <label class="field">Who is taking them?<select name="partner" required><option value="">Choose one</option>${partners.map((x) => html`<option value="${x.id}" ${x.id === v.partner ? "selected" : ""}>${x.name}</option>`)}</select></label>
         ${rangeFields(v)}<p class="muted">Ready to give: ${readyText(ready)}</p></fieldset>
       <fieldset class="card"><legend>Deal</legend>
-        ${[["now", "Paid now", "They pay you for all of them today."], ["later", "Pay later", "They owe you when a customer activates one."], ["free", "Free for customers", "Customers pay online later if they want to keep it."]].map(([id, label, text]) => html`<label class="check"><input type="radio" name="deal" value="${id}" required ${v.deal === id ? "checked" : ""} /><span><b>${label}</b><br /><span class="muted">${text}</span></span></label>`)}
+        ${[["now", "Paid now", "They pay you for all of them today."], ["later", "Pay later", "They owe you when a customer activates one."], ["free", "Free for customers", "Always free, or a free trial and then they pay online. You choose below."]].map(([id, label, text]) => html`<label class="check"><input type="radio" name="deal" value="${id}" required ${v.deal === id ? "checked" : ""} /><span><b>${label}</b><br /><span class="muted">${text}</span></span></label>`)}
         <div class="stack" id="sale"><div class="fields" style="grid-template-columns:1fr 1fr"><label class="field">Customer pays (₹)<input type="number" name="customer_price" min="0.01" max="100000" step="0.01" inputmode="decimal" value="${v.customer_price ?? ""}" /></label>${shareField("Partner keeps", "keeps", v)}</div><p class="muted" id="sum" aria-live="polite">Both are for one sticker. You get the rest.</p></div>
         <div class="stack" id="free"><div class="fields pair">${freeFields(v)}${shareField("Commission per sticker (optional)", "commission", v, "Earned only when a customer pays to keep the sticker.")}</div><p class="muted" id="earns" aria-live="polite"></p></div>
         <label class="field">Note (optional)<input type="text" name="note" maxlength="300" value="${v.note ?? ""}" /></label></fieldset>
@@ -329,7 +345,7 @@ export const givePage = (p: Page, partners: Partner[], ready: NumberRange[], v: 
             var price = Number(q("customer_price").value), keeps = part("keeps", price), mine = price - keeps;
             var rupee = q("keep_currency").value === "INR", keep = Number(q("keep_price").value), earns = part("commission", keep);
             var pctOnly = q("commission_unit").value === "percent";
-            document.getElementById("earns").textContent = !q("commission").value ? "" : pctOnly && !rupee ? "A percentage works only when the customer pays in ₹. Type the commission in ₹ instead." : earns && (keep || !pctOnly) ? "Partner earns " + money(earns) + " for each customer who pays." : "";
+            document.getElementById("earns").textContent = q("commission").disabled || !q("commission").value ? "" : pctOnly && !rupee ? "A percentage works only when the customer pays in ₹. Type the commission in ₹ instead." : earns && (keep || !pctOnly) ? "Partner earns " + money(earns) + " for each customer who pays." : "";
             document.getElementById("sum").textContent = price && mine > 0 && q("keeps").value ? "Partner keeps " + money(keeps) + ", you get " + money(mine) + " for each one" + (n && deal === "now" ? ". Collect " + money(mine * n) + " now." : " sold.") : "Both are for one sticker. You get the rest.";
           }
           f.addEventListener("input", show); f.addEventListener("change", show); show();
