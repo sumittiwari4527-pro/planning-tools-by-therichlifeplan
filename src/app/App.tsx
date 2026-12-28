@@ -320,6 +320,33 @@ export default function App() {
               onAllProducts={() => navigate("products")}
             />
 
+            <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-24">
+              <div className="flex items-end justify-between mb-10">
+                <div>
+                  <div className="text-[#4f46e5] text-xs font-mono uppercase tracking-widest mb-2">Toolkit</div>
+                  <h2 className="text-3xl sm:text-4xl font-bold text-[#0f1523]" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>Built for precision</h2>
+                </div>
+                <button onClick={() => navigate("tools")} className="text-[#6b7a99] text-sm hover:text-[#0f1523] flex items-center gap-1 transition-colors cursor-pointer">
+                  All tools <ChevronRight size={14} />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {tools.map(t => {
+                  const Icon = t.icon;
+                  return (
+                    <button key={t.id} onClick={() => navigate("tools", t.id)}
+                      className="bg-white border border-[#e4e8f0] rounded-3xl p-6 text-left hover:border-indigo-200 hover:shadow-lg hover:shadow-indigo-50 transition-all group cursor-pointer shadow-sm">
+                      <div className="w-12 h-12 rounded-2xl flex items-center justify-center mb-5 transition-transform duration-200 group-hover:scale-110" style={{ backgroundColor: t.bg }}>
+                        <Icon size={22} style={{ color: t.color }} />
+                      </div>
+                      <div className="text-[#0f1523] font-semibold mb-1.5">{t.name}</div>
+                      <div className="text-[#6b7a99] text-sm leading-snug">{t.desc}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
             <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-24">
               <div className="flex items-end justify-between mb-10">
                 <div>

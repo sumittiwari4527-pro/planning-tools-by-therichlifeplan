@@ -186,8 +186,11 @@
   .home-phone { animation: home-rise 0.6s 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
   .home-call { animation: home-ring 1s 1.5s ease-in-out 2; }
   .home-bar { animation: home-grow 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; transform-origin: bottom; }
+  .home-scan { animation: home-scan 1.8s ease-in-out 2 both; }
+  .home-check { animation: home-fade 0.4s ease-out backwards; }
   .home-sheet { animation: home-rise 0.6s 0.1s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
 }
+@keyframes home-scan { from { top: 0; } to { top: 100%; } }
 @keyframes home-fade { from { opacity: 0; } }
 @keyframes home-rise { from { opacity: 0; transform: translateY(28px); } }
 @keyframes home-grow { from { transform: scaleY(0); } }

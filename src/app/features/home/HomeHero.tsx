@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ArrowRight, Baby, Calculator, Car, FileSearch, Flame, HeartPulse, Lightbulb, MessageCircle, Phone, Target, Wallet, Youtube } from "lucide-react";
+import { ArrowRight, Check, MessageCircle, Phone, X } from "lucide-react";
 import type { ToolId } from "../../utils/routes";
 import { detectVisitorCurrency } from "../../utils/visitorCurrency";
 import { products } from "../../data/products/products";
@@ -10,9 +10,10 @@ import moneyFlowUrl from "../products/assets/moneyflow-dashboard-preview.svg?url
 const DISPLAY = { fontFamily: "'Bricolage Grotesque', sans-serif" };
 const GROWTH = 0.1;
 const SLIDES = [
-  { id: "sticker", tab: "Car sticker" },
-  { id: "money", tab: "Money growth" },
-  { id: "budget", tab: "Budget planner" },
+  { id: "sticker", tab: "Car sticker", kind: "Product" },
+  { id: "money", tab: "Savings", kind: "Free tool" },
+  { id: "budget", tab: "Budget", kind: "Product" },
+  { id: "resume", tab: "Resume", kind: "Free tool" },
 ] as const;
 type SlideId = (typeof SLIDES)[number]["id"];
 
@@ -47,22 +48,7 @@ export function HomeHero({ onTool, onProduct, onAllTools, onAllProducts }: Props
   }, [auto]);
 
   const budgetPrice = `₹${products.find((p) => p.slug === "moneyflow-budget-planner")?.price ?? ""}`;
-  const ebookPrice = detectVisitorCurrency() === "INR" ? `₹${products.find((p) => p.slug === "digital-product-playbook")?.price ?? ""}` : "$9.99";
-  const needs = [
-    { text: "Let people reach me about my car", name: "Parking Sticker", price: stickerPrice, icon: Car, go: () => onProduct("smart-parking-sticker") },
-    { text: "See when I can stop working", name: "FIRE Calculator", icon: Flame, go: () => onTool("fire") },
-    { text: "Save for a house, car or trip", name: "Goal Planner", icon: Target, go: () => onTool("goal") },
-    { text: "Know where my money goes", name: "Budget Planner", price: budgetPrice, icon: Wallet, go: () => onProduct("moneyflow-budget-planner") },
-    { text: "Improve my resume", name: "Resume Checker", icon: FileSearch, go: () => onTool("ats") },
-    { text: "Get more views on Shorts", name: "Shorts Checker", icon: Youtube, go: () => onTool("shorts") },
-    { text: "Find something to sell online", name: "35+ Product Ideas", price: ebookPrice, icon: Lightbulb, go: () => onProduct("digital-product-playbook") },
-    { text: "Read my child a bedtime story", name: "Mira and the Mermaid", price: "Amazon", icon: Baby, go: () => onProduct("mira-and-the-moonlit-mermaid") },
-    { text: "Check if my weight is healthy", name: "BMI Calculator", icon: HeartPulse, go: () => onTool("bmi") },
-    { text: "Change kg to pounds, cm to feet", name: "Unit Converter", icon: Calculator, go: () => onTool("unit") },
-  ];
-
   return (
-    <>
       <section className="bg-[#eef0f8]">
         <div className="mx-auto grid max-w-7xl items-center gap-7 px-4 py-8 sm:px-6 sm:py-12 lg:grid-cols-[5fr_7fr] lg:gap-12 lg:px-8 lg:py-16">
           <div>
@@ -79,11 +65,12 @@ export function HomeHero({ onTool, onProduct, onAllTools, onAllProducts }: Props
           </div>
 
           <div ref={box} onPointerDown={() => setAuto(false)} onFocus={() => setAuto(false)} className="overflow-hidden rounded-3xl bg-white shadow-xl shadow-indigo-950/10">
-            <div role="tablist" aria-label="Try it" className="grid grid-cols-3 gap-1 p-2">
+            <div role="tablist" aria-label="Try it" className="grid grid-cols-4 gap-1 p-2">
               {SLIDES.map((s) => (
                 <button key={s.id} role="tab" id={`${tabsId}-${s.id}`} aria-selected={slide === s.id} aria-controls={`${tabsId}-panel`} onClick={() => { setAuto(false); setSlide(s.id); }}
-                  className={`min-h-11 cursor-pointer rounded-2xl px-1 text-[13px] font-semibold transition-colors sm:text-sm ${slide === s.id ? "bg-[#0f1523] text-white" : "text-[#4d5a78] hover:bg-[#f1f3f8]"}`}>
+                  className={`min-h-[54px] cursor-pointer rounded-2xl px-0.5 text-[13px] font-semibold leading-tight transition-colors sm:text-sm ${slide === s.id ? "bg-[#0f1523] text-white" : "text-[#4d5a78] hover:bg-[#f1f3f8]"}`}>
                   {s.tab}
+                  <span className={`mt-1 block text-xs font-medium ${slide === s.id ? "text-[#c6f432]" : s.kind === "Product" ? "text-[#4f46e5]" : "text-[#0b6b43]"}`}>{s.kind}</span>
                 </button>
               ))}
             </div>
@@ -91,27 +78,11 @@ export function HomeHero({ onTool, onProduct, onAllTools, onAllProducts }: Props
               {slide === "sticker" && <StickerSlide price={stickerPrice} onOpen={() => onProduct("smart-parking-sticker")} />}
               {slide === "money" && <MoneySlide onOpen={() => onTool("fire")} />}
               {slide === "budget" && <BudgetSlide price={budgetPrice} onOpen={() => onProduct("moneyflow-budget-planner")} />}
+              {slide === "resume" && <ResumeSlide onOpen={() => onTool("ats")} />}
             </div>
           </div>
         </div>
       </section>
-
-      <section className="mx-auto max-w-7xl px-4 py-12 sm:px-6 sm:py-16 lg:px-8">
-        <h2 className="mb-6 text-3xl font-bold text-[#0f1523] sm:text-4xl" style={DISPLAY}>What do you want to do?</h2>
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5">
-          {needs.map(({ text, name, price, icon: Icon, go }) => (
-            <button key={name} onClick={go} className="group flex min-h-[158px] cursor-pointer flex-col rounded-2xl border border-[#dfe4ef] bg-white p-4 text-left transition-colors hover:border-[#4f46e5]">
-              <span className="flex items-center justify-between">
-                <Icon size={22} className="text-[#4f46e5]" aria-hidden="true" />
-                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${price === undefined ? "bg-[#d9f5e6] text-[#0b6b43]" : "bg-[#eef0f8] text-[#38435e]"}`}>{price === undefined ? "Free" : price || "Product"}</span>
-              </span>
-              <span className="mt-3 text-[15px] font-semibold leading-snug text-[#0f1523]">{text}</span>
-              <span className="mt-auto pt-2 text-[13px] text-[#5d6b89] group-hover:text-[#4f46e5]">{name}</span>
-            </button>
-          ))}
-        </div>
-      </section>
-    </>
   );
 }
 
@@ -184,6 +155,43 @@ function BudgetSlide({ price, onOpen }: { price: string; onOpen: () => void }) {
       </div>
       <img src={moneyFlowUrl} alt="MoneyFlow budget planner dashboard" className="home-sheet mx-auto w-full max-w-[430px] rounded-xl shadow-2xl" />
       <button onClick={onOpen} className={`${go} bg-white text-[#0f1523] hover:bg-emerald-50`}>Get MoneyFlow · {price} <ArrowRight size={16} /></button>
+    </div>
+  );
+}
+
+/** A made-up resume being checked. */
+function ResumeSlide({ onOpen }: { onOpen: () => void }) {
+  const checks = [
+    { ok: true, text: "Clear headings" },
+    { ok: true, text: "Matches the job's skills" },
+    { ok: false, text: "No results with numbers" },
+  ];
+  return (
+    <div className="flex h-full flex-col justify-between bg-[#c6f432] p-5 text-[#0f1523] sm:p-8">
+      <div>
+        <p className="text-2xl font-bold leading-tight sm:text-4xl" style={DISPLAY}>Check your resume before you apply</p>
+        <p className="mt-2 text-sm text-[#2c3a10] sm:text-base">Get a score and see what to fix.</p>
+      </div>
+      <div className="flex items-center gap-4 sm:gap-7">
+        <div className="relative h-[176px] w-[122px] shrink-0 overflow-hidden rounded-lg bg-white p-3 shadow-xl sm:h-[210px] sm:w-[148px]" aria-hidden="true">
+          <div className="h-2.5 w-3/5 rounded bg-[#0f1523]" />
+          <div className="mt-1.5 h-1.5 w-2/5 rounded bg-[#b9c1d3]" />
+          {[88, 96, 70, 0, 92, 84, 97, 0, 60, 90].map((w, i) => <div key={i} className="mt-2.5 h-1.5 rounded bg-[#dfe4ef]" style={{ width: `${w}%` }} />)}
+          <div className="home-scan absolute inset-x-0 top-0 h-1 bg-[#4f46e5] shadow-[0_0_14px_3px_rgba(79,70,229,0.45)]" />
+        </div>
+        <div className="min-w-0">
+          <p className="text-[13px] font-medium text-[#2c3a10]">Example score</p>
+          <p className="text-4xl font-bold leading-none sm:text-6xl" style={DISPLAY}>78<span className="text-lg sm:text-2xl">/100</span></p>
+          <ul className="mt-3 space-y-2">
+            {checks.map(({ ok, text }, i) => (
+              <li key={text} className="home-check flex items-start gap-2 text-[13px] font-semibold leading-tight sm:text-base" style={{ animationDelay: `${0.5 + i * 0.35}s` }}>
+                <span className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full text-white ${ok ? "bg-[#15803d]" : "bg-[#c2261c]"}`}>{ok ? <Check size={12} strokeWidth={3} /> : <X size={12} strokeWidth={3} />}</span>{text}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+      <button onClick={onOpen} className={`${go} bg-[#0f1523] text-white hover:bg-[#26304a]`}>Check my resume for free <ArrowRight size={16} /></button>
     </div>
   );
 }
