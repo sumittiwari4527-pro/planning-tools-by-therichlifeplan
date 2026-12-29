@@ -314,10 +314,9 @@ export default function App() {
         {page === "home" && (
           <div className="pt-16">
             <HomeHero
+              tools={tools}
               onTool={(id) => navigate("tools", id)}
               onProduct={(slug) => routerNavigate(productPath(slug))}
-              onAllTools={() => navigate("tools")}
-              onAllProducts={() => navigate("products")}
             />
 
             <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-24">
