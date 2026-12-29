@@ -179,3 +179,22 @@
     line-height: 1.5;
   }
 }
+
+/* Home page hero */
+@media (prefers-reduced-motion: no-preference) {
+  .hero-zoom { animation: hero-zoom 8s ease-out both; }
+  .hero-in { animation: hero-in 0.5s 0.15s ease-out backwards; }
+  .hero-bar { animation: hero-grow 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; transform-origin: bottom; }
+  .hero-scan { animation: hero-scan 2.6s ease-in-out infinite alternate; }
+}
+.hero-fill { animation: hero-fill linear both; transform-origin: left; }
+.hero-lane { animation: hero-lane 45s linear infinite; }
+.hero-strip:hover .hero-lane, .hero-strip:focus-within .hero-lane, .hero-hold .hero-lane { animation-play-state: paused; }
+/* Not moving: the row can be swiped instead. */
+.hero-hold { overflow-x: auto; scrollbar-width: none; }
+@keyframes hero-zoom { from { transform: scale(1.1); } }
+@keyframes hero-grow { from { transform: scaleY(0); } }
+@keyframes hero-scan { to { top: 100%; } }
+@keyframes hero-fill { from { transform: scaleX(0); } }
+@keyframes hero-lane { to { transform: translateX(-50%); } }
+@keyframes hero-in { from { opacity: 0; } }

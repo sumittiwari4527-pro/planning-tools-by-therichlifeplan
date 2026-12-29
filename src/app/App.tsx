@@ -24,6 +24,7 @@ import { ParkingTagCheckout } from "./features/parking/ParkingTagCheckout";
 import { tagsEnabled, tagDashboardUrl, accountUrl, looksSignedIn } from "./features/parking/tags";
 import { MoneyFlowCheckout } from "./features/products/MoneyFlowCheckout";
 import { getProductBySlug, products } from "./data/products/products";
+import { HomeHero } from "./features/home/HomeHero";
 import { ProductCard } from "./features/products/components/ProductCard";
 import { ContactUsPage } from "./features/contact/ContactUsPage";
 import { PrivacyPolicyPage } from "./features/legal/PrivacyPolicyPage";
@@ -312,52 +313,11 @@ export default function App() {
         {/* HOME PAGE */}
         {page === "home" && (
           <div className="pt-16">
-            <section className="relative min-h-[88vh] flex items-center overflow-hidden bg-[#f8f9fb]">
-              <div className="absolute top-0 right-0 w-[600px] h-[600px] bg-indigo-100/60 rounded-full blur-3xl pointer-events-none -translate-y-1/4 translate-x-1/4" />
-              <div className="absolute bottom-0 left-0 w-[400px] h-[400px] bg-cyan-100/40 rounded-full blur-3xl pointer-events-none" />
-              <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-28 w-full">
-                <div className="max-w-4xl">
-                  <div className="inline-flex items-center gap-2 bg-[#eef0fd] border border-indigo-100 rounded-full px-4 py-1.5 mb-10">
-                    <div className="w-1.5 h-1.5 bg-[#4f46e5] rounded-full animate-pulse" />
-                    <span className="text-[#4f46e5] text-xs font-mono uppercase tracking-widest">Tools + Knowledge</span>
-                  </div>
-                  <h1 className="text-6xl sm:text-7xl lg:text-8xl font-bold text-[#0f1523] leading-[1.02] tracking-tight mb-6"
-                    style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>
-                    Every tool.<br /><span className="text-[#4f46e5]">Every answer.</span>
-                  </h1>
-                  <p className="text-[#6b7a99] text-lg sm:text-xl leading-relaxed mb-12 max-w-2xl">
-                    Precision calculators, converters, and in-depth editorial — built for people who need the right answer, fast.
-                  </p>
-                  <div className="flex flex-wrap gap-3">
-                    <button onClick={() => navigate("tools")}
-                      className="bg-[#4f46e5] text-white px-6 py-3.5 rounded-2xl font-semibold text-sm hover:bg-[#4338ca] transition-colors flex items-center gap-2 cursor-pointer shadow-xl shadow-indigo-200">
-                      Open Tools <ArrowRight size={15} />
-                    </button>
-                    <button onClick={() => navigate("products")}
-                      className="bg-white text-[#0f1523] border border-[#e4e8f0] px-6 py-3.5 rounded-2xl font-semibold text-sm hover:border-emerald-200 hover:bg-[#f8f9fb] transition-colors flex items-center gap-2 cursor-pointer">
-                      Explore Products <ShoppingBag size={15} />
-                    </button>
-                    <button onClick={() => navigate("blog")}
-                      className="bg-white text-[#0f1523] border border-[#e4e8f0] px-6 py-3.5 rounded-2xl font-semibold text-sm hover:border-cyan-200 hover:bg-[#f8f9fb] transition-colors cursor-pointer">
-                      Read Articles
-                    </button>
-                  </div>
-                </div>
-              </div>
-              <div className="absolute bottom-10 right-10 hidden lg:flex flex-col gap-3">
-                {tools.slice(0, 2).map(t => {
-                  const Icon = t.icon;
-                  return (
-                    <div key={t.id} className="bg-white border border-[#e4e8f0] rounded-2xl px-4 py-3 flex items-center gap-3 shadow-sm">
-                      <div className="w-8 h-8 rounded-xl flex items-center justify-center" style={{ backgroundColor: t.bg }}>
-                        <Icon size={15} style={{ color: t.color }} />
-                      </div>
-                      <span className="text-[#0f1523] text-sm font-medium">{t.name}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
+            <HomeHero
+              tools={tools}
+              onTool={(id) => navigate("tools", id)}
+              onProduct={(slug) => routerNavigate(productPath(slug))}
+            />
 
             <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-24">
               <div className="flex items-end justify-between mb-10">
@@ -446,8 +406,8 @@ export default function App() {
             )}
 
             <section className="bg-[#4f46e5] mx-4 sm:mx-8 lg:mx-16 rounded-3xl mb-24 px-8 py-10">
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
-                {[{ num: String(tools.length), label: "Precision tools" }, { num: String(articles.length), label: "In-depth articles" }, { num: "100%", label: "Free to use" }, { num: String(products.filter((product) => ["digital-product-playbook", "smart-parking-sticker", "moneyflow-budget-planner", "mira-and-the-moonlit-mermaid"].includes(product.slug)).length), label: "Digital products" }].map(s => (
+              <div className="grid grid-cols-3 gap-4 sm:gap-8 text-center">
+                {[{ num: String(tools.length), label: "Free tools" }, { num: String(articles.length), label: "In-depth articles" }, { num: String(products.filter((product) => ["digital-product-playbook", "smart-parking-sticker", "moneyflow-budget-planner", "mira-and-the-moonlit-mermaid"].includes(product.slug)).length), label: "Products" }].map(s => (
                   <div key={s.label}>
                     <div className="text-4xl font-bold text-white" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>{s.num}</div>
                     <div className="text-indigo-300 text-sm mt-1">{s.label}</div>
