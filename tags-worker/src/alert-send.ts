@@ -101,7 +101,8 @@ export const deliver = async (env: Bindings, tag: Tag, s: AlertSettings, alert: 
   const message = {
     title: reminder ? `Reminder: ${title}` : title,
     body: test ? text : `${tag.vehicle_no}: ${text}`,
-    tag: alert.reply_key,
+    // A reminder needs its own, because iPhones may swap a notification with the same one silently.
+    tag: alert.reply_key + (reminder ? "-2" : ""),
     url: `${env.ACCOUNT_ORIGIN}/alert/${alert.reply_key}`,
     actions: test ? [{ action: "ok", title: "It works" }] : [{ action: "coming5", title: "Coming in 5 min" }, { action: "open", title: "Other reply" }],
   };
@@ -121,6 +122,22 @@ export const deliver = async (env: Bindings, tag: Tag, s: AlertSettings, alert: 
   return push + email + (waId ? 1 : 0);
 };
 
+const EMAIL_SECONDS = 15;
+/**
+ * Apple and Google only tell us they accepted a notification, not that it was shown (Focus, silent mode, no signal).
+ * So if the owner hasn't replied shortly after, email them too. Runs after the person who scanned has their answer.
+ */
+export const emailIfNoReply = async (env: Bindings, tag: Tag, alertId: string) => {
+  const seconds = Number(env.ALERT_EMAIL_SECONDS || EMAIL_SECONDS);
+  await new Promise((done) => setTimeout(done, seconds * 1000));
+  const adb = createAlertsDb(env.DB);
+  const [alert, s] = await Promise.all([adb.byId(alertId), adb.settings(tag.id, tag.owner_id)]);
+  if (!alert || !s?.email || alert.reply || alert.reported_at || alert.emails_sent || alert.wa_sent || alert.failed) return;
+  if (s.muted_until && s.muted_until > Date.now()) return;
+  const to = await ownerEmail(env, alert.user_id);
+  if (to && (await sendEmail(env, to, tag, alert, false))) await adb.saveSent(alert.id, { push: 0, email: 1, waId: null });
+};
+
 /** WhatsApp took the message but couldn't deliver it (number not on WhatsApp, for example). Email instead if nothing else went out. */
 export const whatsappFailed = async (env: Bindings, messageId: string) => {
   const adb = createAlertsDb(env.DB);
@@ -133,4 +150,4 @@ export const whatsappFailed = async (env: Bindings, messageId: string) => {
 };
 
 export const thankOwner = (env: Bindings, tag: Tag, alert: Alert) =>
-  pushToOwner(env, alert.user_id, { title: "Thank you!", body: `${tag.vehicle_no}: the person waiting says it's sorted.`, tag: alert.reply_key, url: `${env.ACCOUNT_ORIGIN}/dashboard/${tag.id}/alerts`, actions: [] }, alert.reply_key);
+  pushToOwner(env, alert.user_id, { title: "Thank you!", body: `${tag.vehicle_no}: the person waiting says it's sorted.`, tag: `${alert.reply_key}-3`, url: `${env.ACCOUNT_ORIGIN}/dashboard/${tag.id}/alerts`, actions: [] }, alert.reply_key);

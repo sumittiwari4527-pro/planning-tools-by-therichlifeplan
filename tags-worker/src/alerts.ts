@@ -5,7 +5,7 @@ import type { Context } from "hono";
 import { accountMessagePage, paymentPage } from "./account-views";
 import { createAlertsDb } from "./alerts-db";
 import { anyOn, isMuted, isOver, isReason, isReply, MUTE, plateMatches, PRIVACY, privacyNow, remindAt, REPLIES, TESTS_PER_DAY, WAIT, WHATSAPP_PER_MONTH, whatsappNumber, whatsappWording, WRONG_TRIES, WRONG_WINDOW, type Alert, type AlertSettings, type Privacy } from "./alert-rules";
-import { alertsOffered, deliver, emailReady, thankOwner, whatsappFailed, whatsappState } from "./alert-send";
+import { alertsOffered, deliver, emailIfNoReply, emailReady, thankOwner, whatsappFailed, whatsappState } from "./alert-send";
 import { alertsPage, MANIFEST, replyPage, SERVICE_WORKER } from "./alert-views";
 import { currentUser, devLoginAllowed } from "./auth";
 import { createDb, type Tag } from "./db";
@@ -79,6 +79,7 @@ alerts.post("/api/alerts", async (c) => {
     return current && !current.reported_at ? c.json(view(current, tag, s, true)) : c.json({ error: "This owner has had several alerts already. Please try again later." }, 429);
   }
   await deliver(c.env, tag, s, alert);
+  c.executionCtx.waitUntil(emailIfNoReply(c.env, tag, alert.id).catch((error) => console.error("Backup email failed", error)));
   return c.json(view((await adb(c).byId(alert.id))!, tag, s));
 });
 
