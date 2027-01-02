@@ -117,7 +117,7 @@ export const startApp = async (extra = {}) => {
     TAG_LINK_SECRET: "test-link-secret", ALLOW_DEV_LOGIN: "true", OWNER_EMAIL: "owner@example.com",
     RESEND_API_KEY: "test", RESEND_API_BASE: `http://127.0.0.1:${PAY_PORT}`, REMINDER_FROM: "Test <a@example.com>", REMINDER_REPLY_TO: "help@example.com",
     VAPID_PUBLIC_KEY: VAPID_PUBLIC, VAPID_PRIVATE_KEY: jwk.d, PUSH_TEST_ORIGIN: `http://127.0.0.1:${PAY_PORT}`,
-    WHATSAPP_TOKEN: "test", WHATSAPP_PHONE_ID: "555", WHATSAPP_APP_SECRET: WA_SECRET, WHATSAPP_VERIFY_TOKEN: "test-verify", WHATSAPP_API_BASE: `http://127.0.0.1:${PAY_PORT}`, ...extra,
+    ALERT_EMAIL_SECONDS: "3600", WHATSAPP_TOKEN: "test", WHATSAPP_PHONE_ID: "555", WHATSAPP_APP_SECRET: WA_SECRET, WHATSAPP_VERIFY_TOKEN: "test-verify", WHATSAPP_API_BASE: `http://127.0.0.1:${PAY_PORT}`, ...extra,
   };
   const envFile = join(db.dir, "test.vars");
   writeFileSync(envFile, Object.entries(vars).map(([k, v]) => `${k}=${v}`).join("\n"));

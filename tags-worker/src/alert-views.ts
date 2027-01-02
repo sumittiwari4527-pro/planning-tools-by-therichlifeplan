@@ -292,7 +292,7 @@ export const alertsPage = (
         <div class="stack" style="gap:10px">
           ${p.devices.length ? check("push", s!.push, "Phone notification", html`<span id="push-state">On for ${p.devices.length} phone${p.devices.length > 1 ? "s" : ""} or browser${p.devices.length > 1 ? "s" : ""}. Free.</span>`) : ""}
           ${p.pushKey ? html`<div class="stack" style="gap:10px">${turnOn(p.devices.length ? "Also turn on for this phone" : "Turn on phone notifications", false)}</div>` : ""}
-          ${p.email ? check("email", s!.email, "Email", html`To ${user.email}, when your phone can't be reached or someone sends a reminder. Free.`) : ""}
+          ${p.email ? check("email", s!.email, "Email", html`To ${user.email}, if you haven't replied after about 15 seconds. Free.`) : ""}
           ${p.whatsapp.why === "setup"
             ? ""
             : waUsable

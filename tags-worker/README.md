@@ -121,7 +121,7 @@ Someone scans, picks a reason and types the last 4 characters of the number plat
 | Way | Cost | When it's used |
 | --- | --- | --- |
 | Push | Free | Always, on phones where the owner tapped Allow (up to 5) |
-| Email | Free within Resend's plan | When push and WhatsApp both failed, and for reminders |
+| Email | Free within Resend's plan | When there's no reply 15 seconds after a push (phones don't tell us if it was shown), when push and WhatsApp both failed, and for reminders |
 | WhatsApp | Meta charges per message | If the owner turned it on and confirmed the number with a test. Included for 1 year, 10 a month, then an optional yearly renewal |
 
 - **Each owner turns alerts on** in their dashboard. Until they do, their scan page is exactly as before.

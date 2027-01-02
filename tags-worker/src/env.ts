@@ -38,6 +38,8 @@ export type Bindings = {
   WHATSAPP_VERIFY_TOKEN?: string;
   /** Most WhatsApp messages in a day across all customers. Protects your money and stays under Meta's first limit of 250. */
   WHATSAPP_DAILY_LIMIT?: string;
+  /** Seconds to wait for a reply before also sending an email. 15 if not set. At most 20: Cloudflare stops waiting after 30. */
+  ALERT_EMAIL_SECONDS?: string;
   /** Tests only: pretend WhatsApp and push services. */
   WHATSAPP_API_BASE?: string;
   PUSH_TEST_ORIGIN?: string;
