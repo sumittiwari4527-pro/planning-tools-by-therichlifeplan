@@ -58,7 +58,7 @@ export const alertStepsScript = (tagId: string, demo: boolean) => raw(`<script>
   var TAG = ${JSON.stringify(tagId)}, DEMO = ${demo}, KEY = "alert:" + TAG;
   var $ = function (id) { return document.getElementById(id); };
   var h = $("h"), sub = $("sub"), hero = $("hero"), first = [h.textContent, sub.textContent];
-  var reason = "", id = "", last = null, readAt = 0, startedAt = 0, timer = 0, busy = false;
+  var reason = "", id = "", last = null, readAt = 0, startedAt = 0, timer = 0, busy = false, joined = false;
   var show = function (name) { ["pick", "plate", "wait"].forEach(function (s) { $("s-" + s).hidden = s !== name; }); };
   var say = function (title, text, good) { h.textContent = title; sub.textContent = text; hero.classList.toggle("good", !!good); };
   var err = function (where, text) { $(where).textContent = text || ""; $(where).hidden = !text; };
@@ -88,6 +88,7 @@ export const alertStepsScript = (tagId: string, demo: boolean) => raw(`<script>
   };
   var draw = function (s) {
     last = s; readAt = Date.now();
+    if (s.joined) joined = true; // Only the first answer says so.
     show("wait"); err("wait-err");
     $("sent-at").textContent = clock(s.sentAgo);
     var replied = s.state === "replied", over = s.state === "ended" || s.state === "failed";
@@ -95,10 +96,10 @@ export const alertStepsScript = (tagId: string, demo: boolean) => raw(`<script>
     $("late-call").hidden = $("call-note").hidden = !s.call;
     if (s.call) $("late-call").href = "tel:" + s.call;
     $("wait-note").textContent = replied ? (s.thanked ? "We told the owner. You can close this page." : "") : over ? "" : s.reminded ? "We sent a reminder too. Keep this page open." : "Keep this page open. The owner's reply will show here.";
-    if (replied) say(s.reply, "The owner replied at " + clock(s.repliedAgo || 0) + ".", true);
+    if (replied) say(s.reply, (joined ? "Someone else asked about this a moment ago. The owner replied at " : "The owner replied at ") + clock(s.repliedAgo || 0) + ".", true);
     else if (s.state === "failed") { say("We couldn't reach the owner", s.call ? "Their alerts aren't working right now. You can call instead." : "Their alerts aren't working right now."); remember(""); }
     else if (s.state === "ended") { say("This alert has ended", "The owner has closed it, or it's too old to answer."); remember(""); }
-    else say(s.reminded ? "Reminder sent" : s.joined ? "The owner was just alerted" : "Alert sent", s.joined ? "Someone else told them a moment ago. You'll see the reply too." : "We've told the owner.");
+    else say(s.reminded ? "Reminder sent" : joined ? "The owner was just alerted" : "Alert sent", joined ? "Someone else told them a moment ago. You'll see the reply too." : "We've told the owner.");
     tick();
   };
   var plan = function () {
