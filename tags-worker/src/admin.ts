@@ -15,6 +15,7 @@ import {
 } from "./admin-views";
 import { currentUser } from "./auth";
 import { countryName, CURRENCIES, canSell, DEFAULT_MARKETS, ELSEWHERE, isCountry, PRODUCT_IDS, PRODUCTS, type Market } from "./markets";
+import { createAlertsDb } from "./alerts-db";
 import { createDb, type User } from "./db";
 import type { Bindings, Env } from "./env";
 import { money as showMoney, periodLabel, periodOf, rupees } from "./free-period";
@@ -467,8 +468,8 @@ admin.post("/partners/:id/active", async (c) => {
 
 const markets = (c: Ctx) => createDb(c.env.DB).listMarkets();
 const renderCountries = async (c: Ctx, err?: string, open?: string) => {
-  const [list, sales] = await Promise.all([markets(c), adb(c).salesByCountry()]);
-  return c.html(countriesPage(view(c, err), list, sales, open), err ? 400 : 200);
+  const [list, sales, usage] = await Promise.all([markets(c), adb(c).salesByCountry(), createAlertsDb(c.env.DB).usage(Date.now() - 30 * 86_400_000)]);
+  return c.html(countriesPage(view(c, err), list, sales, open, usage), err ? 400 : 200);
 };
 admin.get("/countries", need("team"), (c) => renderCountries(c, undefined, c.req.query("open")));
 
@@ -497,6 +498,11 @@ admin.post("/countries", need("team"), async (c) => {
     products[id] = { on, price: allowed ? price : 0 };
   }
   await adb(c).saveMarket({ country, currency: f.currency, products });
+  if (old.alerts !== undefined && f.alerts_shown === "1") {
+    const [alerts, whatsapp] = [f.alerts === "1", f.whatsapp_alerts === "1"];
+    await adb(c).saveMarketAlerts(country, alerts, whatsapp);
+    if (alerts !== old.alerts || whatsapp !== old.whatsapp_alerts) await log(c, `Alerts in ${countryName(country)}: ${alerts ? "on" : "off"}, WhatsApp ${whatsapp ? "on" : "off"}`);
+  }
   await log(c, `Country ${countryName(country)}: ${PRODUCT_IDS.filter((id) => canSell(id, country)).map((id) => `${PRODUCTS[id].label.toLowerCase()} ${products[id].on ? showMoney(products[id].price, f.currency) : "off"}`).join(", ")}`);
   return c.redirect(`/admin/countries?done=country&open=${country === ELSEWHERE ? "*" : country}`);
 });

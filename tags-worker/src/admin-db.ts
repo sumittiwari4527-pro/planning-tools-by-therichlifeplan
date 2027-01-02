@@ -335,6 +335,10 @@ export const createAdminDb = (db: D1Database) => ({
       ),
     ]);
   },
+  /** Before migration 0010 the page doesn't show these, so this isn't called. */
+  async saveMarketAlerts(country: string, alerts: boolean, whatsapp: boolean) {
+    await db.prepare("UPDATE markets SET alerts = ?, whatsapp_alerts = ? WHERE country = ?").bind(alerts ? 1 : 0, whatsapp ? 1 : 0, country).run();
+  },
   async removeMarket(country: string) {
     await db.batch([db.prepare("DELETE FROM market_products WHERE country = ?").bind(country), db.prepare("DELETE FROM markets WHERE country = ?").bind(country)]);
   },

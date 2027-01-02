@@ -3,6 +3,8 @@ import type { OrderSummary, Tag, TagDetails, User } from "./db";
 import { CONSENT_NOTE, CONSENT_QUESTION, consentLabel, type ConsentState } from "./consent";
 import { canPay, EXTRA_DAYS, freeState, freeUntil, isPaused, lastExtraDay, lastFreeDay, money, periodText, zone, type Terms } from "./free-period";
 import { ICON } from "./views";
+import { alertsCard } from "./alert-views";
+import type { AlertSettings } from "./alert-rules";
 
 /**
  * Pages on account.richlifetools.com. They share the website's header, footer, colours and fonts,
@@ -481,6 +483,8 @@ export const editPage = (
     summary: { counts: Record<string, number>; lastViewAt: number | null };
     flash?: { kind: "ok" | "err"; text: string };
     transferUrl?: string;
+    /** Missing where alerts aren't offered. */
+    alerts?: { settings: AlertSettings | null };
     /** Only right after activating or paying, and only if never answered. */
     offers?: Offers;
   }
@@ -504,6 +508,7 @@ export const editPage = (
         </div>
       </div>
       ${flashBox(opts.flash)}
+      ${opts.alerts ? alertsCard(tag, opts.alerts.settings) : ""}
       ${opts.offers ? offersCard(opts.offers, `/dashboard/${tag.id}`) : ""}
 
       <div class="two">

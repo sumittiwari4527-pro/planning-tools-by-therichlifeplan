@@ -8,6 +8,7 @@
     "db:migrate:local": "wrangler d1 migrations apply richlifetools-tags --local --env local",
     "db:migrate:remote": "wrangler d1 migrations apply richlifetools-tags --remote --env=\"\"",
     "batch": "node scripts/create-batch.mjs",
+    "push-keys": "node scripts/push-keys.mjs",
     "test": "node --test --test-concurrency=1 test/*.test.mjs"
   },
   "dependencies": {

@@ -2,6 +2,8 @@ import { html, raw } from "hono/html";
 import type { Tag, TagDetails } from "./db";
 import { money, periodText, type Terms } from "./free-period";
 import { whatsappDigits } from "./util";
+import { maskPlate } from "./alert-rules";
+import { alertSteps, alertStepsScript, alertStepsStyle } from "./alert-views";
 
 const STYLE = raw(`<style>
 :root{--ink:#0f1523;--muted:#6b7a99;--line:#e4e8f0;--bg:#f6f8fb;--green:#00b968;--green-dark:#008d50;--navy:#071421;--wa:#25d366;--red:#dc2626}
@@ -55,39 +57,43 @@ export const ICON = {
 
 // ---------------------------------------------------------------- scan page
 
-export const scanPage = (tag: Tag | (TagDetails & { id: string }), siteOrigin: string, opts: { demo?: boolean; /** Free period over and not paid: only the emergency contact stays. */ paused?: string; /** Medical help number where the scanner is. */ emergency?: string | null } = {}) => {
+export const scanPage = (tag: Tag | (TagDetails & { id: string }), siteOrigin: string, opts: { demo?: boolean; /** The owner takes "move your car" alerts. */ alerts?: boolean; /** The owner hides Call, WhatsApp and Email. */ hideContacts?: boolean; /** Free period over and not paid: only the emergency contact stays. */ paused?: string; /** Medical help number where the scanner is. */ emergency?: string | null } = {}) => {
   const waNumber = whatsappDigits(tag.whatsapp_phone || tag.phone);
   const waText = encodeURIComponent(
     `Hi, I scanned the Smart Parking Sticker on your vehicle ${tag.vehicle_no}. `
   );
-  const showCall = !opts.paused && tag.show_call && tag.phone;
-  const showWa = !opts.paused && tag.whatsapp_enabled && waNumber;
-  const showEmail = !opts.paused && tag.show_email && tag.email;
+  const hide = opts.paused || opts.hideContacts;
+  const showCall = !hide && tag.show_call && tag.phone;
+  const showWa = !hide && tag.whatsapp_enabled && waNumber;
+  const showEmail = !hide && tag.show_email && tag.email;
   const showEmergency = tag.emergency_enabled && tag.emergency_phone;
-  const nothingToShow = !showCall && !showWa && !showEmail && !showEmergency;
+  const shownPlate = opts.alerts ? maskPlate(tag.vehicle_no) : tag.vehicle_no; // The hidden part is what the person must type.
+  const nothingToShow = !opts.alerts && !showCall && !showWa && !showEmail && !showEmergency;
 
   return layout(
-    `Contact owner · ${tag.vehicle_no}`,
+    `Contact owner · ${shownPlate}`,
     html`<main class="wrap">
       <div class="card">
-        <div class="hero">
+        <div class="hero" id="hero">
           ${brand}
-          <h1>${opts.paused ? "Contact options are paused" : "Please contact the owner"}</h1>
-          <p>${opts.demo ? "This is a sample. Real stickers show the owner's own details." : "This vehicle has a Smart Parking Sticker."}</p>
+          <h1 id="h">${opts.paused ? "Contact options are paused" : opts.alerts ? "Tell the owner" : "Please contact the owner"}</h1>
+          <p id="sub">${opts.alerts ? (opts.demo ? "This is a sample. No real alert is sent." : "We'll alert them on their phone.") : opts.demo ? "This is a sample. Real stickers show the owner's own details." : "This vehicle has a Smart Parking Sticker."}</p>
         </div>
         <div class="body">
           <div class="box">
             <div class="label">Vehicle</div>
-            <div class="value">${tag.vehicle_no}</div>
+            <div class="value">${shownPlate}</div>
           </div>
           ${tag.display_name
             ? html`<div class="box"><div class="label">Owner</div><div class="value" style="font-size:19px">${tag.display_name}</div></div>`
             : ""}
+          ${opts.alerts ? alertSteps(tag) : ""}
+          ${opts.alerts && (showCall || showWa || showEmail) ? html`<div class="label" style="margin-top:6px">Or contact them directly</div>` : ""}
           ${showCall
-            ? html`<a class="btn btn-green" data-action="call" href="tel:${tag.phone}">${ICON.phone} Call owner</a>`
+            ? html`<a class="btn ${opts.alerts ? "btn-line" : "btn-green"}" data-action="call" href="tel:${tag.phone}">${ICON.phone} Call owner</a>`
             : ""}
           ${showWa
-            ? html`<a class="btn btn-wa" data-action="whatsapp" href="https://wa.me/${waNumber}?text=${waText}" rel="noopener">${ICON.wa} WhatsApp owner</a>`
+            ? html`<a class="btn ${opts.alerts ? "btn-line" : "btn-wa"}" data-action="whatsapp" href="https://wa.me/${waNumber}?text=${waText}" rel="noopener">${ICON.wa} WhatsApp owner</a>`
             : ""}
           ${showEmail
             ? html`<a class="btn btn-line" data-action="email" href="mailto:${tag.email}?subject=${encodeURIComponent(`About your vehicle ${tag.vehicle_no}`)}">${ICON.mail} Email owner</a>`
@@ -112,6 +118,7 @@ export const scanPage = (tag: Tag | (TagDetails & { id: string }), siteOrigin: s
       </div>
       <p class="foot">Want one for your vehicle? <a href="${siteOrigin}/products/smart-parking-sticker">Get your Smart Parking Sticker</a></p>
     </main>
+    ${opts.alerts ? html`${alertStepsStyle}${alertStepsScript(tag.id, !!opts.demo)}` : ""}
     ${opts.demo ? "" : html`<script>
       document.querySelectorAll("[data-action]").forEach(function (el) {
         el.addEventListener("click", function () {

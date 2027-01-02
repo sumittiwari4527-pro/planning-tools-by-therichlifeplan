@@ -16,7 +16,7 @@ export const canSell = (product: ProductId, country: string) => {
 export const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "AUD", "CAD", "CHF", "MYR", "NZD", "QAR", "SAR", "SGD", "ZAR"] as const;
 
 export const ELSEWHERE = "*";
-export type Market = { country: string; currency: string; products: Record<ProductId, { on: boolean; price: number }> };
+export type Market = { country: string; currency: string; products: Record<ProductId, { on: boolean; price: number }>; /** May owners there turn on alerts, and WhatsApp alerts? Missing until migration 0010 has run. */ alerts?: boolean; whatsapp_alerts?: boolean };
 
 /** Used until migration 0004 has run: exactly what was sold before countries existed. */
 export const DEFAULT_MARKETS: Market[] = [

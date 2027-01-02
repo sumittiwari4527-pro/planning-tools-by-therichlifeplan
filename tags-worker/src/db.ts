@@ -407,9 +407,10 @@ export const createDb = (db: D1Database) => ({
     try {
       const [m, p] = await db.batch([db.prepare("SELECT * FROM markets"), db.prepare("SELECT * FROM market_products")]);
       const products = p.results as { country: string; product: string; enabled: number; price: number }[];
-      return (m.results as { country: string; currency: string }[]).map((row) => ({
+      return (m.results as { country: string; currency: string; alerts?: number; whatsapp_alerts?: number }[]).map((row) => ({
         country: row.country,
         currency: row.currency,
+        ...(row.alerts === undefined ? {} : { alerts: !!row.alerts, whatsapp_alerts: !!row.whatsapp_alerts }),
         products: Object.fromEntries(
           PRODUCT_IDS.map((id) => {
             const found = products.find((x) => x.country === row.country && x.product === id);

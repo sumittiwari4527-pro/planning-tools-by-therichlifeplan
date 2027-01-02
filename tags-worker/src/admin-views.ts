@@ -492,7 +492,7 @@ export const stickersPage = (p: Page, q: string, found: AdminTag[], tagOrigin: s
 
 // ---------------------------------------------------------------- countries
 
-export const countriesPage = (p: Page, markets: Market[], sales: { country: string; orders: number; amount: number }[], open?: string) => {
+export const countriesPage = (p: Page, markets: Market[], sales: { country: string; orders: number; amount: number }[], open?: string, usage?: { alerts: number; replied: number; failed: number; reported: number; whatsapp: number } | null) => {
   const order = (m: Market) => (m.country === "IN" ? "0" : m.country === ELSEWHERE ? "2" : `1${countryName(m.country)}`);
   const list = [...markets].sort((a, b) => order(a).localeCompare(order(b)));
   const have = new Set(markets.map((m) => m.country));
@@ -512,9 +512,13 @@ export const countriesPage = (p: Page, markets: Market[], sales: { country: stri
           ${PRODUCT_IDS.map((id) => canSell(id, m.country)
             ? html`<div class="fields pair" style="align-items:end"><label class="check"><input type="checkbox" name="on_${id}" value="1" ${m.products[id].on ? "checked" : ""} /><span>${PRODUCTS[id].label}</span></label><label class="field">Price each<input type="number" name="price_${id}" min="0" max="100000" step="0.01" inputmode="decimal" value="${plain(m.products[id].price)}" /></label></div>`
             : html`<p class="muted">${PRODUCTS[id].label}: India only for now.</p>`)}
+          ${m.alerts === undefined ? "" : html`<input type="hidden" name="alerts_shown" value="1" /><div class="stack" style="gap:10px"><h3>“Move your car” alerts</h3>
+            <label class="check"><input type="checkbox" name="alerts" value="1" ${m.alerts ? "checked" : ""} /><span><b>Owners can turn on alerts</b><br /><span class="muted">Push and email. Turning this off doesn't stop alerts for people who already have them.</span></span></label>
+            <label class="check"><input type="checkbox" name="whatsapp_alerts" value="1" ${m.whatsapp_alerts ? "checked" : ""} /><span><b>WhatsApp alerts too</b><br /><span class="muted">Meta charges you for each message, and prices differ by country. Turning this off stops WhatsApp messages there straight away.</span></span></label></div>`}
           <div class="actions"><button class="btn btn-main" type="submit">Save</button></div></form>
         ${m.country === "IN" || m.country === ELSEWHERE ? "" : html`<form method="post" action="/admin/countries/remove"><input type="hidden" name="country" value="${m.country}" /><button class="btn btn-text" type="submit">Remove, and treat like Everywhere else</button></form>`}</details>`;
     })}</div>
+    ${usage ? html`<section class="stack"><h2>Alerts, last 30 days</h2><div class="card"><div class="list"><div><span>Alerts sent by people who scanned</span><b>${usage.alerts}</b></div><div><span>Owner replied</span><b>${usage.replied}</b></div><div><span>Couldn't be sent</span><b>${usage.failed}</b></div><div><span>Reported as misuse</span><b>${usage.reported}</b></div><div><span>WhatsApp messages (Meta charges for these)</span><b>${usage.whatsapp}</b></div></div></div></section>` : ""}
     <form class="card stack narrow" method="post" action="/admin/countries"><h2>Add a country</h2><input type="hidden" name="add" value="1" /><div class="search"><select name="country" required aria-label="Country"><option value="">Choose one</option>${allCountries().filter(([code]) => !have.has(code)).map(([code, name]) => html`<option value="${code}">${name}</option>`)}</select><button class="btn btn-main" type="submit">Add</button></div><p class="muted">It starts with everything off. Set the currency and prices, then turn products on.</p></form>
     ${outside.length || unknown ? html`<section class="stack"><h2>Other website sales</h2><div class="card"><div class="list">${outside.map((x) => html`<div><span>${countryName(x.country)}</span><b>${x.orders} · ${rupees(x.amount)}</b></div>`)}${unknown ? html`<div><span class="muted">Before countries were recorded</span><b>${unknown.orders} · ${rupees(unknown.amount)}</b></div>` : ""}</div></div></section>` : ""}`);
 };

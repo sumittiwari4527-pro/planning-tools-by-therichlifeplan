@@ -27,6 +27,20 @@ export type Bindings = {
   REMINDER_DAILY_LIMIT?: string;
   /** Tests only: a pretend Resend. */
   RESEND_API_BASE?: string;
+  /** Push notifications. Make both once with `npm run push-keys`. Changing them later turns push off for everyone. */
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  /** WhatsApp alerts, all from Meta. Nothing about WhatsApp is shown until all four are set. */
+  WHATSAPP_TOKEN?: string;
+  WHATSAPP_PHONE_ID?: string;
+  WHATSAPP_APP_SECRET?: string;
+  /** Any text you make up, typed into Meta's webhook settings too. */
+  WHATSAPP_VERIFY_TOKEN?: string;
+  /** Most WhatsApp messages in a day across all customers. Protects your money and stays under Meta's first limit of 250. */
+  WHATSAPP_DAILY_LIMIT?: string;
+  /** Tests only: pretend WhatsApp and push services. */
+  WHATSAPP_API_BASE?: string;
+  PUSH_TEST_ORIGIN?: string;
   /** "true" only in .dev.vars. Ignored unless the request is to localhost. */
   ALLOW_DEV_LOGIN?: string;
   /** Local testing only (with ALLOW_DEV_LOGIN on localhost): base URL of a fake Razorpay API. */

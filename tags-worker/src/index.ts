@@ -16,6 +16,10 @@ import {
   startSession,
 } from "./auth";
 import admin, { adminAccess } from "./admin";
+import alerts, { liveSettings } from "./alerts";
+import { anyOn, privacyNow } from "./alert-rules";
+import { alertsOffered, alertsReady } from "./alert-send";
+import { createAlertsDb } from "./alerts-db";
 import partner, { activePartner } from "./partner";
 import { createDb, SCAN_ACTIONS, type Db, type ScanAction, type Tag, type TagDetails, type TagPayment, type User } from "./db";
 import type { Env } from "./env";
@@ -101,10 +105,12 @@ app.use("/activate/*", csrf());
 app.use("/transfer/*", csrf());
 app.use("/logout", csrf());
 app.use("/dev/*", csrf());
+app.use("/alert/*", csrf());
 
 app.get("/", (c) => c.redirect("/dashboard"));
 app.route("/admin", admin);
 app.route("/partner", partner);
+app.route("/", alerts);
 
 // ------------------------------------------------------------------ public scan page
 
@@ -124,8 +130,9 @@ const DEMO: TagDetails & { id: string } = {
 };
 
 // Sample page for the preview QR on the product page. Buttons don't call anyone.
-app.get("/demo", (c) => {
-  const page = scanPage(DEMO, c.env.SITE_ORIGIN, { demo: true, emergency: emergencyNumber(geo(c).country) });
+app.get("/demo", async (c) => {
+  const alerts = alertsReady(c.env) && !!marketFor(await db(c).listMarkets(), geo(c).country).alerts;
+  const page = scanPage(DEMO, c.env.SITE_ORIGIN, { demo: true, alerts, emergency: emergencyNumber(geo(c).country) });
   return c.html(String(page).replace(/href="(tel:|https:\/\/wa\.me)[^"]*"/g, 'href="#" onclick="return false"'));
 });
 
@@ -145,7 +152,8 @@ app.get(`/:id{${TAG_ID_PATTERN}}`, async (c) => {
     );
   }
   c.executionCtx.waitUntil(db(c).logScan(tag.id, "view").catch(() => {}));
-  return c.html(scanPage(tag, c.env.SITE_ORIGIN, { paused: isPaused(tag) ? `${c.env.ACCOUNT_ORIGIN}/dashboard/${tag.id}/pay` : undefined, emergency: emergencyNumber(geo(c).country) }));
+  const settings = await liveSettings(c.env, tag);
+  return c.html(scanPage(tag, c.env.SITE_ORIGIN, { alerts: !!settings, hideContacts: privacyNow(settings) !== "everyone", paused: isPaused(tag) ? `${c.env.ACCOUNT_ORIGIN}/dashboard/${tag.id}/pay` : undefined, emergency: emergencyNumber(geo(c).country) }));
 });
 
 // Taps on the scan page buttons (sent with navigator.sendBeacon). No personal data stored.
@@ -704,8 +712,10 @@ const renderEdit = async (c: Ctx, flash?: { kind: "ok" | "err"; text: string }, 
       : undefined;
   const offers = "activated" in c.req.query() || "paid" in c.req.query() ? await offersFor(c, user) : undefined;
   const summary = await db(c).scanSummary(tag.id, Date.now() - 30 * 86_400_000);
+  const settings = await createAlertsDb(c.env.DB).settings(tag.id, user.id);
+  const alerts = tag.status === "active" && (anyOn(settings) || (await alertsOffered(c.env, tag))) ? { settings } : undefined;
   return c.html(
-    editPage(user, { ...tag, ...(values ?? {}) }, { publicUrl: `${c.env.TAG_ORIGIN}/${tag.id}`, siteOrigin: c.env.SITE_ORIGIN, summary, flash, transferUrl, offers: offers && !offers.state.email && !offers.state.whatsapp ? offers : undefined }),
+    editPage(user, { ...tag, ...(values ?? {}) }, { publicUrl: `${c.env.TAG_ORIGIN}/${tag.id}`, siteOrigin: c.env.SITE_ORIGIN, summary, alerts, flash, transferUrl, offers: offers && !offers.state.email && !offers.state.whatsapp ? offers : undefined }),
     status
   );
 };
@@ -870,6 +880,7 @@ export default {
     // Refunds first, so nobody is reminded about a payment they've had back. One failing doesn't stop the other.
     const refunds = await checkRefunds(env).catch((error) => void console.error("Refund check failed", error));
     if (refunds?.found) console.log("Refunds", refunds);
+    await createAlertsDb(env.DB).cleanUp().catch((error) => console.error("Old alerts not deleted", error));
     const result = await sendReminders(env);
     if (result.sent || result.failed) console.log("Reminders", result);
   },

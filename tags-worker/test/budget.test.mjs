@@ -29,12 +29,16 @@ test("pages stay within their database budget with 5,000 customers", async (t) =
     INSERT INTO partner_payments (partner_id, direction, amount, created_by, created_at) SELECT id, 'in', 100, '', 1 FROM partners;
     UPDATE batches SET channel = 'stock' WHERE id = 'b5';
     UPDATE tags SET serial = rowid, print_batch = batch_id WHERE batch_id IS NOT NULL;
+    INSERT INTO alert_settings (tag_id, user_id, push, whatsapp, tested_at, updated_at) SELECT id, owner_id, 1, 1, 1, 1 FROM tags WHERE owner_id IS NOT NULL;
+    INSERT INTO push_devices (id, user_id, endpoint, p256dh, auth, created_at) SELECT id, id, id, '', '', 1 FROM users;
+    ${count(50_000)} INSERT INTO alerts (id, reply_key, tag_id, user_id, reason, created_at, wa_sent) SELECT 'a' || i, 'r' || i, PRINTF('t%07d', i % 8000 + 1), 'u' || ((i % 8000 + 1) % ${N} + 1), 'move', ${Date.now() - 80 * 86_400_000} + i * 138000, 1 FROM k;
     ${count(50_000)} INSERT INTO scans (tag_id, action, created_at) SELECT PRINTF('t%07d', i % 8000 + 1), 'view', i FROM k;`);
 
   const out = mkdtempSync(join(db.dir, "build-"));
-  await build({ entryPoints: [join(root, "src/db.ts"), join(root, "src/admin-db.ts")], bundle: true, platform: "node", format: "esm", outdir: out, outExtension: { ".js": ".mjs" }, logLevel: "error" });
+  await build({ entryPoints: [join(root, "src/db.ts"), join(root, "src/admin-db.ts"), join(root, "src/alerts-db.ts")], bundle: true, platform: "node", format: "esm", outdir: out, outExtension: { ".js": ".mjs" }, logLevel: "error" });
   const { createDb } = await import(join(out, "db.mjs"));
   const { createAdminDb } = await import(join(out, "admin-db.mjs"));
+  const { createAlertsDb } = await import(join(out, "alerts-db.mjs"));
   const proxy = await getPlatformProxy({ configPath: join(root, "wrangler.jsonc"), environment: "local", persist: { path: join(db.dir, "v3") } });
   t.after(() => proxy.dispose());
 
@@ -44,6 +48,7 @@ test("pages stay within their database budget with 5,000 customers", async (t) =
   const counted = { prepare: (q) => wrap(proxy.env.DB.prepare(q)), batch: async (l) => (await proxy.env.DB.batch(l.map((s) => s.raw))).map(add) };
   const d = createDb(counted);
   const a = createAdminDb(counted);
+  const al = createAlertsDb(counted);
   assert.ok(await d.getTag("t0000005"), "test data loaded");
 
   const budgets = [
@@ -53,6 +58,12 @@ test("pages stay within their database budget with 5,000 customers", async (t) =
       await d.adoptOrderStickers("u5", "c5@example.com");
       await Promise.all([d.listOwnerTags("u5"), d.pendingTagsForEmail("c5@example.com"), d.ordersForEmail("c5@example.com"), d.consentState("u5"), d.ownPhone("u5")]);
     }],
+    ["scan a sticker with alerts", 50, async () => { await d.getTag("t0000005"); await al.settings("t0000005", "u6"); }],
+    // Each person waiting does this about 45 times in 3 minutes.
+    ["check for a reply", 50, async () => { await al.byId("a5"); await d.getTag("t0000006"); await al.settings("t0000006", "u7"); }],
+    ["send an alert", 2_000, async () => { const x = await al.start("t0000005", "u6", "move"); await al.devices("u6"); await al.whatsappThisMonth("t0000005"); await al.whatsappToday(); await al.saveSent(x.id, { push: 1, email: 0, waId: "w" }); }],
+    ["open alert settings", 300, () => Promise.all([al.settings("t0000005", "u6"), al.devices("u6"), al.recent("t0000005", "u6"), al.whatsappThisMonth("t0000005")])],
+    ["admin alert totals", 100_000, () => al.usage(Date.now() - 30 * 86_400_000)],
     ["open one sticker", 200, () => d.scanSummary("t0000005", 0)],
     ["partner's own page", 1_500, () => Promise.all([a.partnerByEmail("b7@example.com"), a.partnerBatches("pb7"), a.partnerNumbers("pb7"), a.partnerPayments("pb7"), a.partnerActivity("pb7", 0)])],
     // Admin pages may grow in line with customers, never faster.
