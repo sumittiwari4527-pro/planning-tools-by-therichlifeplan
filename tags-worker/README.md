@@ -50,6 +50,9 @@ Share and transfer links don't need storing. Each one is signed with `TAG_LINK_S
 | `src/auth.ts` | Google sign-in (Arctic library) and sessions in D1 |
 | `src/razorpay.ts` | Payment verification and prices (must match `api/razorpay/tag-create-order.ts`) |
 | `src/views.ts` | HTML pages |
+| `src/alerts.ts` | "Move your car" alerts: scan page API, owner's reply, settings, WhatsApp webhook |
+| `src/renewal.ts` | Paid yearly renewal of WhatsApp alerts, and its emails |
+| `src/alert-rules.ts` | Alert wording and limits (waiting time, monthly cap, tests a day) |
 | `migrations/` | Database tables (plain SQLite SQL) |
 | `scripts/create-batch.mjs` | Creates printed stock and its print files |
 
@@ -110,6 +113,56 @@ In Vercel → Environment Variables (Production), add `VITE_TAGS_BASE_URL` = `ht
 
 ### Testing on a Vercel preview
 Add that preview's address to `EXTRA_SITE_ORIGINS` under `vars` in `wrangler.jsonc`, deploy, and set `VITE_TAGS_BASE_URL` for Preview only. Remove it afterwards.
+
+## "Move your car" alerts
+
+Someone scans, picks a reason and types the last 4 characters of the number plate. The owner gets a push notification and taps a reply, which shows on the scan page. Neither sees the other's number.
+
+| Way | Cost | When it's used |
+| --- | --- | --- |
+| Push | Free | Always, on phones where the owner tapped Allow (up to 5) |
+| Email | Free within Resend's plan | When push and WhatsApp both failed, and for reminders |
+| WhatsApp | Meta charges per message | If the owner turned it on and confirmed the number with a test. Included for 1 year, 10 a month, then an optional yearly renewal |
+
+- **Each owner turns alerts on** in their dashboard. Until they do, their scan page is exactly as before.
+- **Their number is hidden only after a test alert has reached them**, so nobody becomes unreachable. They can show it again.
+- **Countries:** `/admin/countries` has a switch for alerts and another for WhatsApp. Both start on for India and off elsewhere. The page also shows how many alerts and WhatsApp messages were sent.
+- **Limits** (in `src/alert-rules.ts`): one alert per sticker every 5 minutes and 20 a day, one reminder, 10 wrong plates in 15 minutes, 8 tests a day per owner. Owners can mute for an hour or report misuse.
+- **Emails:** alerts and reminders share the daily allowance. Reminders always leave 30 for alerts.
+- **If WhatsApp is the only option ticked** and it's used up, ended or down, the alert goes by email, so nobody is unreachable.
+- **WhatsApp renewal:** ₹49 a year in India, set per country on `/admin/countries` (0 = not sold). Offered from 30 days before the year ends. Each payment adds one year, paying early loses no days, and nothing is charged automatically. Two emails go out: 14 days before, and when it ends. Refund it in the Razorpay dashboard as usual: a full refund takes back that year and doesn't touch the sticker. Rules are in `src/renewal.ts`.
+- Alerts are deleted after 90 days. Nothing about the person who scanned is stored.
+
+### Turn on push and email
+```bash
+npm run db:migrate:remote   # 0010
+npm run push-keys           # makes two keys: save them in a password manager
+npx wrangler secret put VAPID_PUBLIC_KEY --env=""
+npx wrangler secret put VAPID_PRIVATE_KEY --env=""
+npm run deploy
+```
+Email uses the Resend key you already have. **Keep the push keys.** With new ones, every owner has to turn notifications on again. To switch the whole feature off, turn off alerts for each country; people who already have them keep them.
+
+### Turn on WhatsApp (later)
+Nothing about WhatsApp shows until all four secrets are set.
+1. In [Meta for Developers](https://developers.facebook.com), create a Business app and add WhatsApp. Add a phone number that isn't active on WhatsApp, and a payment method.
+2. In WhatsApp Manager, create a template:
+   - Name `vehicle_alert`, category **Utility**, language **English** (`en`)
+   - Body: `Hello {{1}}, someone scanned the parking sticker on your vehicle {{2}}. Message: {{3}}. Please tap a reply below. Your number isn't shared when you reply.`
+   - Samples: `Rahul`, `DL01AB1234`, `Please move your car`
+   - Three **Quick reply** buttons, in this order: `Coming in 5 min`, `Coming in 15 min`, `Can't come now`
+3. In Business Settings, create a **system user** with the `whatsapp_business_messaging` and `whatsapp_business_management` permissions, and make a token that doesn't expire. (The token on the API Setup page stops working after a day.)
+4. Save the secrets:
+```bash
+npx wrangler secret put WHATSAPP_TOKEN --env=""         # the system user's token
+npx wrangler secret put WHATSAPP_PHONE_ID --env=""      # "Phone number ID", not the phone number
+npx wrangler secret put WHATSAPP_APP_SECRET --env=""    # App settings → Basic
+npx wrangler secret put WHATSAPP_VERIFY_TOKEN --env=""  # any text you make up
+```
+5. In the app's WhatsApp → Configuration, set the webhook to `https://account.richlifetools.com/api/whatsapp/webhook` with the same verify token, and subscribe to **messages**.
+6. Turn on WhatsApp for your own sticker and send a test.
+
+At most 200 WhatsApp messages go out a day, to stay under Meta's first limit of 250. Set `WHATSAPP_DAILY_LIMIT` to change it. To change the phone number later, add the new one in Meta and replace `WHATSAPP_PHONE_ID`. Owners don't need to do anything.
 
 ## If something goes wrong with an order
 - **Buyer closed the tab:** the webhook saved the order. They sign in at `account.richlifetools.com` with their order email to download, set up or share their stickers.

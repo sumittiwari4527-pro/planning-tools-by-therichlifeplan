@@ -17,6 +17,36 @@ const hmac = (key, text) => crypto.createHmac("sha256", key).update(text).digest
 
 const wrangler = (args) => execFileSync("npx", ["wrangler", ...args], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" } });
 
+const b64 = (b) => Buffer.from(b).toString("base64url");
+const vapid = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+const jwk = vapid.privateKey.export({ format: "jwk" });
+const VAPID_PUBLIC = b64(Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, "base64url"), Buffer.from(jwk.y, "base64url")]));
+const WA_SECRET = "test-wa-secret";
+
+/** A phone that allowed notifications. open() decrypts a message the way a browser does (RFC 8291). */
+export const makePhone = (name) => {
+  const ecdh = crypto.createECDH("prime256v1");
+  const pub = ecdh.generateKeys();
+  const auth = crypto.randomBytes(16);
+  return {
+    subscription: { endpoint: `http://127.0.0.1:${PAY_PORT}/push/${name}`, keys: { p256dh: b64(pub), auth: b64(auth) } },
+    open({ body, headers }) {
+      const [, token, key] = headers.authorization.match(/^vapid t=(.+), k=(.+)$/);
+      const [h, p, sig] = token.split(".");
+      if (key !== VAPID_PUBLIC || !crypto.verify("sha256", Buffer.from(`${h}.${p}`), { key: vapid.publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(sig, "base64url"))) throw new Error("Bad VAPID signature");
+      const salt = body.subarray(0, 16);
+      const server = body.subarray(21, 21 + body[20]);
+      const hkdf = (s, k, info, n) => Buffer.from(crypto.hkdfSync("sha256", k, s, info, n));
+      const secret = hkdf(auth, ecdh.computeSecret(server), Buffer.concat([Buffer.from("WebPush: info\0"), pub, server]), 32);
+      const d = crypto.createDecipheriv("aes-128-gcm", hkdf(salt, secret, "Content-Encoding: aes128gcm\0", 16), hkdf(salt, secret, "Content-Encoding: nonce\0", 12));
+      const sealed = body.subarray(21 + body[20]);
+      d.setAuthTag(sealed.subarray(-16));
+      const text = Buffer.concat([d.update(sealed.subarray(0, -16)), d.final()]);
+      return JSON.parse(text.subarray(0, text.lastIndexOf(2)).toString());
+    },
+  };
+};
+
 /** A fresh database with every migration applied. */
 export const makeDb = () => {
   const dir = mkdtempSync(join(tmpdir(), "tags-test-"));
@@ -33,7 +63,9 @@ export const makeDb = () => {
   };
 };
 
-export const startApp = async () => {
+export const startApp = async (extra = {}) => {
+  const pushes = [];
+  const whatsapps = [];
   const db = makeDb();
   const orders = {};
   const emails = [];
@@ -42,11 +74,23 @@ export const startApp = async () => {
   const payments = {};
   let n = 0;
   const razorpay = http.createServer((req, res) => {
-    let body = "";
-    req.on("data", (d) => (body += d));
+    const chunks = [];
+    req.on("data", (d) => chunks.push(d));
     req.on("end", () => {
+      const body = Buffer.concat(chunks);
       const [, kind, id, sub] = req.url.split("?")[0].split("/");
       const send = (code, value) => res.writeHead(code, { "Content-Type": "application/json" }).end(JSON.stringify(value));
+      if (kind === "push") {
+        if (id.startsWith("gone")) return send(410, {});
+        pushes.push({ to: id, headers: req.headers, body });
+        return send(201, {});
+      }
+      if (kind === "v27.0") {
+        const m = JSON.parse(body);
+        if (mail.whatsappDown) return send(400, { error: { code: 131000 } });
+        whatsapps.push({ id: `wamid.${++n}`, ...m });
+        return send(200, { messages: [{ id: whatsapps.at(-1).id }] });
+      }
       if (kind === "emails") {
         if (mail.down) return send(500, { message: "down" });
         // Like Resend: the same key within a day doesn't send again.
@@ -72,6 +116,8 @@ export const startApp = async () => {
     RAZORPAY_KEY_ID: "rzp_test", RAZORPAY_KEY_SECRET: KEY_SECRET, RAZORPAY_WEBHOOK_SECRET: WEBHOOK_SECRET, RAZORPAY_API_BASE: `http://127.0.0.1:${PAY_PORT}`,
     TAG_LINK_SECRET: "test-link-secret", ALLOW_DEV_LOGIN: "true", OWNER_EMAIL: "owner@example.com",
     RESEND_API_KEY: "test", RESEND_API_BASE: `http://127.0.0.1:${PAY_PORT}`, REMINDER_FROM: "Test <a@example.com>", REMINDER_REPLY_TO: "help@example.com",
+    VAPID_PUBLIC_KEY: VAPID_PUBLIC, VAPID_PRIVATE_KEY: jwk.d, PUSH_TEST_ORIGIN: `http://127.0.0.1:${PAY_PORT}`,
+    WHATSAPP_TOKEN: "test", WHATSAPP_PHONE_ID: "555", WHATSAPP_APP_SECRET: WA_SECRET, WHATSAPP_VERIFY_TOKEN: "test-verify", WHATSAPP_API_BASE: `http://127.0.0.1:${PAY_PORT}`, ...extra,
   };
   const envFile = join(db.dir, "test.vars");
   writeFileSync(envFile, Object.entries(vars).map(([k, v]) => `${k}=${v}`).join("\n"));
@@ -94,6 +140,10 @@ export const startApp = async () => {
         const r = await fetch(BASE + path, { headers, redirect: "manual" });
         return { status: r.status, text: await r.text(), to: r.headers.get("location") ?? "" };
       },
+      json: async (path, value) => {
+        const r = await fetch(BASE + path, { method: "POST", headers: { ...headers, Origin: BASE, "Content-Type": "application/json" }, body: JSON.stringify(value) });
+        return { status: r.status, ...(await r.json()) };
+      },
       post: async (path, form, origin = BASE) => {
         const json = form === undefined;
         const r = await fetch(BASE + path, {
@@ -110,7 +160,19 @@ export const startApp = async () => {
     return { razorpay_order_id: orderId, razorpay_payment_id: id, razorpay_signature: hmac(KEY_SECRET, `${orderId}|${id}`) };
   };
   return {
-    db, orders, person, pay, emails, mail,
+    db, orders, person, pay, emails, mail, pushes, whatsapps,
+    /** What the scan page does. */
+    alert: (path, value) => fetch(`${BASE}/api/alerts${path}`, value ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) } : {}).then(async (r) => ({ status: r.status, ...(await r.json()) })),
+    /** The owner opening or answering an alert from a link, without signing in. */
+    async answer(key, form) {
+      const r = await fetch(`${BASE}/alert/${key}`, form ? { method: "POST", redirect: "manual", headers: { Origin: BASE }, body: new URLSearchParams(form) } : {});
+      return { status: r.status, text: await r.text() };
+    },
+    /** Something WhatsApp tells us. */
+    fromWhatsApp(value, secret = WA_SECRET) {
+      const body = JSON.stringify({ entry: [{ changes: [{ value: { metadata: { phone_number_id: "555" }, ...value } }] }] });
+      return fetch(`${BASE}/api/whatsapp/webhook`, { method: "POST", headers: { "X-Hub-Signature-256": `sha256=${hmac(secret, body)}` }, body }).then((r) => r.status);
+    },
     /** A refund made in the Razorpay dashboard. */
     refund(proof, amount, status = "processed") {
       const payment = payments[proof.razorpay_payment_id];

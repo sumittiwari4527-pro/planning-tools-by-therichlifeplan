@@ -53,7 +53,7 @@ export type RangeTag = { serial: number; blocked: number; activated: number; cha
 export type BatchInput = Pick<Batch, "name" | "contact_name" | "contact_phone" | "note" | "customer_price" | "my_price" | "free_months" | "free_days" | "keep_price" | "keep_currency">;
 export type Payment = { id: number; batch_id: string; amount: number; note: string; created_by: string; created_at: number; cancelled_at: number | null };
 export type Staff = { email: string; role: "admin" | "manager"; can_create: number; can_money: number; can_stickers: number; added_by: string; created_at: number };
-export type Refund = { id: string; payment_id: string; order_id: string; tag_id: string | null; amount: number; currency: string; amount_inr: number; full: number; created_at: number };
+export type Refund = { id: string; payment_id: string; order_id: string; tag_id: string | null; amount: number; currency: string; amount_inr: number; full: number; created_at: number; /** A WhatsApp renewal, not a payment to keep a sticker. */ whatsapp?: number | null };
 export type AdminOrder = { refunded_inr: number; refund_state: number | null; country: string; currency: string; amount_inr: number | null; id: string; payment_id: string; delivery: string; theme: string; quantity: number; amount: number; buyer_phone: string; created_at: number; emails: string | null; set_up: number; total: number };
 export type AdminTag = Tag & { blocked_at: number | null; serial: number | null; batch_name?: string | null };
 export type Customer = {
@@ -215,10 +215,22 @@ export const createAdminDb = (db: D1Database) => ({
         .bind(monthStart),
       db.prepare(`SELECT COALESCE(SUM(${INR("tag_payments")}), 0) AS total, COALESCE(SUM(CASE WHEN paid_at >= ? THEN ${INR("tag_payments")} END), 0) AS month FROM tag_payments WHERE paid_at IS NOT NULL`).bind(monthStart),
     ]);
-    return { tags: tags.results[0], orders: orders.results[0], receivedMonth: received.results[0].month, kept: kept.results[0] };
+    // Asked separately so the overview keeps working before migration 0010.
+    const renewals = await db
+      .prepare(`SELECT COALESCE(SUM(${INR("whatsapp_payments")}), 0) AS total, COALESCE(SUM(CASE WHEN paid_at >= ? THEN ${INR("whatsapp_payments")} END), 0) AS month, COUNT(*) AS n FROM whatsapp_payments WHERE paid_at IS NOT NULL`)
+      .bind(monthStart)
+      .first<{ total: number; month: number; n: number }>()
+      .catch((error) => { if (/no such table/i.test(String(error))) return null; throw error; });
+    return { tags: tags.results[0], orders: orders.results[0], receivedMonth: received.results[0].month, kept: kept.results[0], renewals: renewals ?? { total: 0, month: 0, n: 0 } };
   },
   async listRefunds() {
-    return (await db.prepare("SELECT * FROM refunds ORDER BY created_at DESC LIMIT 20").all<Refund>()).results;
+    const plain = "SELECT * FROM refunds ORDER BY created_at DESC LIMIT 20";
+    try {
+      return (await db.prepare("SELECT r.*, (SELECT 1 FROM whatsapp_payments w WHERE w.order_id = r.order_id) AS whatsapp FROM refunds r ORDER BY created_at DESC LIMIT 20").all<Refund>()).results;
+    } catch (error) {
+      if (/no such table/i.test(String(error))) return (await db.prepare(plain).all<Refund>()).results; // before migration 0010
+      throw error;
+    }
   },
   async refundTotal() {
     return (await db.prepare("SELECT COALESCE(SUM(amount_inr), 0) AS n FROM refunds").first<{ n: number }>())!.n;
@@ -334,6 +346,10 @@ export const createAdminDb = (db: D1Database) => ({
           .bind(m.country, id, m.products[id].on ? 1 : 0, m.products[id].price)
       ),
     ]);
+  },
+  /** Before migration 0010 the page doesn't show these, so this isn't called. */
+  async saveMarketAlerts(country: string, alerts: boolean, whatsapp: boolean, year: number) {
+    await db.prepare("UPDATE markets SET alerts = ?, whatsapp_alerts = ?, whatsapp_year = ? WHERE country = ?").bind(alerts ? 1 : 0, whatsapp ? 1 : 0, year, country).run();
   },
   async removeMarket(country: string) {
     await db.batch([db.prepare("DELETE FROM market_products WHERE country = ?").bind(country), db.prepare("DELETE FROM markets WHERE country = ?").bind(country)]);

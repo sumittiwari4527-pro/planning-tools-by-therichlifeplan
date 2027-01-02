@@ -1,6 +1,8 @@
 // Emails before a free period ends. Runs every hour (see "triggers" in wrangler.jsonc).
 // These are about the customer's own sticker, so they never contain offers.
 import type { Bindings } from "./env";
+import { alertEmailsSince } from "./alerts-db";
+import { ALERT_RESERVE, emailLimit } from "./alert-send";
 import { EXTRA_DAYS, freeUntil, lastExtraDay, lastFreeDay, money } from "./free-period";
 
 const HOUR = 3_600_000;
@@ -23,8 +25,6 @@ const endOfNextDay = (t: Due) => freeUntil(t.activated_at, { months: 0, days: 1 
 
 /** Emails per hourly run. Keeps one run inside Cloudflare's free limit of 50 outside calls. */
 const PER_RUN = 12;
-/** Resend's free plan sends 100 a day. Raise with REMINDER_DAILY_LIMIT on a paid plan. */
-const DAILY_LIMIT = 95;
 const MAX_ATTEMPTS = 5;
 
 type Due = { id: string; vehicle_no: string; free_until: number; activated_at: number; keep_price: number; keep_currency: string; extra_days: number; time_zone: string; emergency_enabled: number; user_id: string; email: string; name: string | null };
@@ -82,7 +82,10 @@ export const sendReminders = async (env: Bindings, at = Date.now()) => {
   if (!remindersReady(env)) return { sent: 0, failed: 0 };
   const db = env.DB;
   const today = await db.prepare("SELECT COUNT(DISTINCT user_id || stage || sent_at) AS n FROM reminders WHERE sent_at > ?").bind(at - DAY).first<{ n: number }>();
-  let room = Math.min(PER_RUN, (Number(env.REMINDER_DAILY_LIMIT) || DAILY_LIMIT) - (today?.n ?? 0));
+  // Alerts ("move your car") share the daily allowance and can't wait, so reminders leave some for them.
+  const limit = emailLimit(env);
+  const alerts = await alertEmailsSince(db, at - DAY);
+  let room = Math.min(PER_RUN, limit - (today?.n ?? 0) - Math.max(alerts, Math.min(ALERT_RESERVE, Math.floor(limit / 3))));
   let sent = 0;
   let failed = 0;
 

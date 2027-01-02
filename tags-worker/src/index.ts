@@ -16,6 +16,10 @@ import {
   startSession,
 } from "./auth";
 import admin, { adminAccess } from "./admin";
+import alerts, { liveSettings } from "./alerts";
+import { anyOn, privacyNow } from "./alert-rules";
+import { alertsOffered, alertsReady } from "./alert-send";
+import { createAlertsDb } from "./alerts-db";
 import partner, { activePartner } from "./partner";
 import { createDb, SCAN_ACTIONS, type Db, type ScanAction, type Tag, type TagDetails, type TagPayment, type User } from "./db";
 import type { Env } from "./env";
@@ -23,9 +27,10 @@ import { CHANNELS, consentWording } from "./consent";
 import { canPay, freeUntil, isPaused } from "./free-period";
 import { geo } from "./geo";
 import { sendReminders } from "./reminders";
+import { renewalByOrder, sendRenewals, settleRenewal } from "./renewal";
 import { applyRefunds, checkRefunds } from "./refunds";
 import { countryName, ELSEWHERE, emergencyNumber, isCountry, marketFor, PRODUCT_IDS } from "./markets";
-import { checkPaymentSignature, createKeepOrder, findKeepPayment, loadPaidTagOrder, NotATagOrder, NotFoundAtRazorpay, verifyTagOrderPayment, type VerifiedTagOrder } from "./razorpay";
+import { checkPaymentSignature, createKeepOrder, findKeepPayment, loadPaidTagOrder, NotATagOrder, NotFoundAtRazorpay, razorpayCreds, verifyTagOrderPayment, type VerifiedTagOrder } from "./razorpay";
 import {
   activationToken,
   cleanEmail,
@@ -55,9 +60,9 @@ const loginRedirect = (c: Ctx) => {
   return c.redirect(`/login?next=${encodeURIComponent(url.pathname + url.search)}`);
 };
 
-// The payment page only: Razorpay's bank pop-ups must be able to report back, and it checks which site opened it.
+// The payment pages only: Razorpay's bank pop-ups must be able to report back, and it checks which site opened it.
 // Registered before secureHeaders so these win.
-app.use(`/dashboard/:id{${TAG_ID_PATTERN}}/pay`, async (c, next) => {
+app.on("GET", [`/dashboard/:id{${TAG_ID_PATTERN}}/pay`, `/dashboard/:id{${TAG_ID_PATTERN}}/alerts/renew`], async (c, next) => {
   await next();
   c.header("Cross-Origin-Opener-Policy", "unsafe-none");
   c.header("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -101,10 +106,12 @@ app.use("/activate/*", csrf());
 app.use("/transfer/*", csrf());
 app.use("/logout", csrf());
 app.use("/dev/*", csrf());
+app.use("/alert/*", csrf());
 
 app.get("/", (c) => c.redirect("/dashboard"));
 app.route("/admin", admin);
 app.route("/partner", partner);
+app.route("/", alerts);
 
 // ------------------------------------------------------------------ public scan page
 
@@ -124,8 +131,9 @@ const DEMO: TagDetails & { id: string } = {
 };
 
 // Sample page for the preview QR on the product page. Buttons don't call anyone.
-app.get("/demo", (c) => {
-  const page = scanPage(DEMO, c.env.SITE_ORIGIN, { demo: true, emergency: emergencyNumber(geo(c).country) });
+app.get("/demo", async (c) => {
+  const alerts = alertsReady(c.env) && !!marketFor(await db(c).listMarkets(), geo(c).country).alerts;
+  const page = scanPage(DEMO, c.env.SITE_ORIGIN, { demo: true, alerts, emergency: emergencyNumber(geo(c).country) });
   return c.html(String(page).replace(/href="(tel:|https:\/\/wa\.me)[^"]*"/g, 'href="#" onclick="return false"'));
 });
 
@@ -145,7 +153,8 @@ app.get(`/:id{${TAG_ID_PATTERN}}`, async (c) => {
     );
   }
   c.executionCtx.waitUntil(db(c).logScan(tag.id, "view").catch(() => {}));
-  return c.html(scanPage(tag, c.env.SITE_ORIGIN, { paused: isPaused(tag) ? `${c.env.ACCOUNT_ORIGIN}/dashboard/${tag.id}/pay` : undefined, emergency: emergencyNumber(geo(c).country) }));
+  const settings = await liveSettings(c.env, tag);
+  return c.html(scanPage(tag, c.env.SITE_ORIGIN, { alerts: !!settings, hideContacts: privacyNow(settings) !== "everyone", paused: isPaused(tag) ? `${c.env.ACCOUNT_ORIGIN}/dashboard/${tag.id}/pay` : undefined, emergency: emergencyNumber(geo(c).country) }));
 });
 
 // Taps on the scan page buttons (sent with navigator.sendBeacon). No personal data stored.
@@ -210,13 +219,6 @@ app.get("/api/store", async (c) => {
     // pick India, for example to have a printed sticker posted to family there.
     countries: markets.length > 2 || market.country === ELSEWHERE ? markets.filter((m) => m.country !== ELSEWHERE).map((m) => ({ code: m.country, name: countryName(m.country) })).sort((a, b) => a.name.localeCompare(b.name)) : [],
   });
-});
-
-const razorpayCreds = (c: Ctx) => ({
-  keyId: c.env.RAZORPAY_KEY_ID,
-  keySecret: c.env.RAZORPAY_KEY_SECRET,
-  // Local testing only: point at a fake Razorpay. Ignored unless the request is to localhost.
-  apiBase: devLoginAllowed(c) ? c.env.RAZORPAY_API_BASE : undefined,
 });
 
 /** Saves a paid order and its stickers. Safe to call more than once for the same order. */
@@ -284,6 +286,9 @@ app.post("/api/razorpay/webhook", async (c) => {
       if (!keep.paid_at && !(await settleKeepPayment(c, keep))) return c.json({ error: "Payment isn't captured yet." }, 500);
       return c.json({ ok: true });
     }
+    // Another year of WhatsApp alerts?
+    const renewal = await renewalByOrder(c.env.DB, String(payment.order_id));
+    if (renewal) return (await settleRenewal(c.env.DB, renewal, razorpayCreds(c))) ? c.json({ ok: true }) : c.json({ error: "Payment isn't captured yet." }, 500);
     await saveOrder(c, await loadPaidTagOrder(String(payment.order_id), String(payment.id), razorpayCreds(c)));
     return c.json({ ok: true });
   } catch (error) {
@@ -704,8 +709,10 @@ const renderEdit = async (c: Ctx, flash?: { kind: "ok" | "err"; text: string }, 
       : undefined;
   const offers = "activated" in c.req.query() || "paid" in c.req.query() ? await offersFor(c, user) : undefined;
   const summary = await db(c).scanSummary(tag.id, Date.now() - 30 * 86_400_000);
+  const settings = await createAlertsDb(c.env.DB).settings(tag.id, user.id);
+  const alerts = tag.status === "active" && (anyOn(settings) || (await alertsOffered(c.env, tag))) ? { settings } : undefined;
   return c.html(
-    editPage(user, { ...tag, ...(values ?? {}) }, { publicUrl: `${c.env.TAG_ORIGIN}/${tag.id}`, siteOrigin: c.env.SITE_ORIGIN, summary, flash, transferUrl, offers: offers && !offers.state.email && !offers.state.whatsapp ? offers : undefined }),
+    editPage(user, { ...tag, ...(values ?? {}) }, { publicUrl: `${c.env.TAG_ORIGIN}/${tag.id}`, siteOrigin: c.env.SITE_ORIGIN, summary, alerts, flash, transferUrl, offers: offers && !offers.state.email && !offers.state.whatsapp ? offers : undefined }),
     status
   );
 };
@@ -870,7 +877,10 @@ export default {
     // Refunds first, so nobody is reminded about a payment they've had back. One failing doesn't stop the other.
     const refunds = await checkRefunds(env).catch((error) => void console.error("Refund check failed", error));
     if (refunds?.found) console.log("Refunds", refunds);
+    await createAlertsDb(env.DB).cleanUp().catch((error) => console.error("Old alerts not deleted", error));
     const result = await sendReminders(env);
     if (result.sent || result.failed) console.log("Reminders", result);
+    const renewals = await sendRenewals(env);
+    if (renewals.sent || renewals.failed) console.log("WhatsApp renewals", renewals);
   },
 };

@@ -1,13 +1,14 @@
 // Finds refunds made in the Razorpay dashboard and applies them. Runs every hour, when an admin asks,
 // and straight away if the Razorpay webhook also sends "refund.processed".
 import type { Bindings } from "./env";
+import { INCLUDED_YEAR } from "./alert-rules";
 import { listRefunds, type RazorpayRefund } from "./razorpay";
 
 const DAYS = 45;
 
 export type RefundResult = { found: number; paused: number };
 
-type Paid = { kind: "order" | "keep"; order_id: string; tag_id: string | null; amount: number; currency: string; inr: number; unit: number };
+type Paid = { kind: "order" | "keep" | "whatsapp"; order_id: string; tag_id: string | null; amount: number; currency: string; inr: number; unit: number };
 
 /** The sticker payment a refund belongs to. Null for other products (MoneyFlow, playbook …). */
 const paidFor = async (db: D1Database, paymentId: string): Promise<Paid | null> => {
@@ -20,6 +21,14 @@ const paidFor = async (db: D1Database, paymentId: string): Promise<Paid | null> 
     .prepare("SELECT tag_id, order_id, amount, currency, COALESCE(amount_inr, CASE WHEN currency = 'INR' THEN amount ELSE 0 END) AS inr FROM tag_payments WHERE payment_id = ? AND paid_at IS NOT NULL")
     .bind(paymentId)
     .first<{ tag_id: string; order_id: string; amount: number; currency: string; inr: number }>();
+  if (!keep) {
+    const year = await db
+      .prepare("SELECT tag_id, order_id, amount, currency, COALESCE(amount_inr, CASE WHEN currency = 'INR' THEN amount ELSE 0 END) AS inr FROM whatsapp_payments WHERE payment_id = ? AND paid_at IS NOT NULL")
+      .bind(paymentId)
+      .first<{ tag_id: string; order_id: string; amount: number; currency: string; inr: number }>()
+      .catch((error) => { if (/no such table/i.test(String(error))) return null; throw error; });
+    return year && { kind: "whatsapp", ...year, unit: year.amount };
+  }
   return keep ? { kind: "keep", order_id: keep.order_id, tag_id: keep.tag_id, amount: keep.amount, currency: keep.currency, inr: keep.inr, unit: keep.amount } : null;
 };
 
@@ -53,6 +62,10 @@ export const applyRefunds = async (db: D1Database, refunds: RazorpayRefund[]): P
           db.prepare(`UPDATE tags SET refunded_at = ?2, paid_at = NULL, keep_price = ?3, keep_currency = ?4, updated_at = ?2 WHERE order_id = ?5 AND paid_at IS NULL AND ${isNew}`).bind(r.id, at, paid.unit, paid.currency, paid.order_id)
         );
       }
+    } else if (paid.kind === "whatsapp") {
+      // The sticker isn't touched. A full refund takes back the year it paid for.
+      if (full) steps.push(db.prepare(`UPDATE alert_settings SET whatsapp_until = whatsapp_until - ?2 WHERE tag_id = ?3 AND ${isNew}`).bind(r.id, INCLUDED_YEAR, paid.tag_id));
+      steps.push(db.prepare(`UPDATE whatsapp_payments SET refunded_inr = refunded_inr + ?2 WHERE payment_id = ?3 AND ${isNew}`).bind(r.id, inr, r.payment_id));
     } else if (full) {
       steps.push(
         db.prepare(`UPDATE tags SET refunded_at = ?2, paid_at = NULL, updated_at = ?2 WHERE id = ?3 AND ${isNew}`).bind(r.id, at, paid.tag_id),
@@ -70,7 +83,7 @@ export const applyRefunds = async (db: D1Database, refunds: RazorpayRefund[]): P
     const saved = await db.batch(steps);
     if (saved[saved.length - 1].meta.changes) {
       result.found++;
-      if (full) result.paused += paid.kind === "order" ? saved[1].meta.changes : saved[0].meta.changes;
+      if (full && paid.kind !== "whatsapp") result.paused += paid.kind === "order" ? saved[1].meta.changes : saved[0].meta.changes;
     }
   }
   return result;

@@ -12,7 +12,7 @@ export function TermsOfServicePage() {
           <h1 className="text-4xl sm:text-5xl font-bold tracking-tight mb-4" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>
             Terms of Service
           </h1>
-          <p className="text-[#c4cad9]">Last updated: 23 December 2026</p>
+          <p className="text-[#c4cad9]">Last updated: 2 January 2027</p>
         </div>
       </section>
 
@@ -32,7 +32,7 @@ export function TermsOfServicePage() {
 
           <section><h2>7. Smart Parking Sticker</h2><p>The Smart Parking Sticker is a convenience product that allows information supplied by you to be encoded into a QR code. You are responsible for ensuring that the name, phone number, email address, vehicle information, and other details you provide are accurate and that you have the right to use them.</p><p>You should not place sensitive information in the QR payload. Anyone who obtains the sticker may be able to scan it. The sticker is not an emergency, security, tracking, or guaranteed-contact service. We do not guarantee that a person who scans the sticker will contact you, that a device will scan it, or that the QR code will remain functional indefinitely.</p><p>Some stickers are given away free for a limited period. The length of the free period and the one-time price to continue are shown before you activate the sticker, and nothing is charged automatically. If you do not pay within 7 days after the free period ends, the Call, WhatsApp and Email options are paused until you pay. An emergency contact you have turned on stays available.</p>
 
-          </section>
+          <p><strong>Vehicle alerts:</strong> you can choose to receive alerts when someone scans your sticker. Alerts depend on phones, internet connections, browsers, email and WhatsApp, so they can be late or not arrive. Do not rely on them in an emergency. WhatsApp alerts are included for the first year after you turn them on, up to the monthly number shown in your account, and can then be renewed for the price shown there. Renewal is optional and never automatic. Notification and email alerts need no yearly payment. Do not use alerts to harass anyone; we may limit or turn off alerts that are misused.</p></section>
 
           <section><h2>8. Orders, prices, taxes and payment providers</h2><p>Prices, product descriptions, and availability are shown at the time of purchase and may change before a transaction is completed. Payments may be processed through Razorpay or Lemon Squeezy, depending on the checkout option offered. Those providers may apply their own terms, privacy notices, verification requirements, taxes, and transaction rules.</p><p>An order is considered accepted only after successful payment confirmation or other confirmation provided by the applicable checkout provider. We may refuse or cancel an order where reasonably necessary, including for suspected fraud, technical error, pricing error, or inability to fulfil the order.</p></section>
 
