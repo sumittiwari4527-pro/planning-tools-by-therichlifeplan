@@ -87,9 +87,12 @@ export const createAlertsDb = (db: D1Database) => ({
   async byWhatsAppId(id: string) {
     return db.prepare("SELECT * FROM alerts WHERE wa_id = ?").bind(id).first<Alert>();
   },
-  /** An alert sent to this sticker in the last few minutes, so a second person sees the same reply instead of sending another. */
-  async current(tagId: string) {
-    return db.prepare("SELECT * FROM alerts WHERE tag_id = ? AND created_at > ? AND reason != 'test' AND failed = 0 ORDER BY created_at DESC LIMIT 1").bind(tagId, now() - COOLDOWN).first<Alert>();
+  /**
+   * An alert about the same problem in the last few minutes, so a second person sees the same reply instead of sending another.
+   * Not once it's sorted: the owner thinks it's over, so a new person has to reach them.
+   */
+  async current(tagId: string, reason: string) {
+    return db.prepare("SELECT * FROM alerts WHERE tag_id = ? AND created_at > ? AND reason = ? AND failed = 0 AND thanked_at IS NULL ORDER BY created_at DESC LIMIT 1").bind(tagId, now() - COOLDOWN, reason).first<Alert>();
   },
   /** Checks the limits and saves in one step, so two taps at once can't send two alerts. Null = not now. */
   async start(tagId: string, userId: string, reason: string) {
@@ -97,7 +100,7 @@ export const createAlertsDb = (db: D1Database) => ({
     const result = await db
       .prepare(
         `INSERT INTO alerts (id, reply_key, tag_id, user_id, reason, created_at) SELECT ?1, ?2, ?3, ?4, ?5, ?6
-         WHERE NOT EXISTS (SELECT 1 FROM alerts WHERE tag_id = ?3 AND created_at > ?7 AND reason != 'test' AND failed = 0)
+         WHERE NOT EXISTS (SELECT 1 FROM alerts WHERE tag_id = ?3 AND created_at > ?7 AND reason = ?5 AND failed = 0 AND thanked_at IS NULL)
            AND (SELECT COUNT(*) FROM alerts WHERE tag_id = ?3 AND created_at > ?8 AND reason != 'test') < ?9`
       )
       .bind(alert.id, alert.reply_key, tagId, userId, reason, alert.at, alert.at - COOLDOWN, alert.at - DAY, PER_DAY)

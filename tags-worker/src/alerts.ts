@@ -75,7 +75,7 @@ alerts.post("/api/alerts", async (c) => {
 
   const alert = await adb(c).start(tag.id, s.user_id, body.reason);
   if (!alert) {
-    const current = await adb(c).current(tag.id);
+    const current = await adb(c).current(tag.id, body.reason);
     return current && !current.reported_at ? c.json(view(current, tag, s, true)) : c.json({ error: "This owner has had several alerts already. Please try again later." }, 429);
   }
   await deliver(c.env, tag, s, alert);

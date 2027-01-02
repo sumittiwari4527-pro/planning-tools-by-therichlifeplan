@@ -127,7 +127,7 @@ Someone scans, picks a reason and types the last 4 characters of the number plat
 - **Each owner turns alerts on** in their dashboard. Until they do, their scan page is exactly as before.
 - **Their number is hidden only after a test alert has reached them**, so nobody becomes unreachable. They can show it again.
 - **Countries:** `/admin/countries` has a switch for alerts and another for WhatsApp. Both start on for India and off elsewhere. The page also shows how many alerts and WhatsApp messages were sent.
-- **Limits** (in `src/alert-rules.ts`): one alert per sticker every 5 minutes and 20 a day, one reminder, 10 wrong plates in 15 minutes, 8 tests a day per owner. Owners can mute for an hour or report misuse.
+- **Limits** (in `src/alert-rules.ts`): one alert per sticker every 5 minutes for the same problem (a different problem, or the same one after someone marked it sorted, goes out straight away), 20 a day, one reminder, 10 wrong plates in 15 minutes, 8 tests a day per owner. Owners can mute for an hour or report misuse.
 - **Emails:** alerts and reminders share the daily allowance. Reminders always leave 30 for alerts.
 - **If WhatsApp is the only option ticked** and it's used up, ended or down, the alert goes by email, so nobody is unreachable.
 - **WhatsApp renewal:** ₹49 a year in India, set per country on `/admin/countries` (0 = not sold). Offered from 30 days before the year ends. Each payment adds one year, paying early loses no days, and nothing is charged automatically. Two emails go out: 14 days before, and when it ends. Refund it in the Razorpay dashboard as usual: a full refund takes back that year and doesn't touch the sticker. Rules are in `src/renewal.ts`.

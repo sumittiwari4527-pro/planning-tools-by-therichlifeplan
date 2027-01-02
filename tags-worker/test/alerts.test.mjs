@@ -106,6 +106,26 @@ test("two people at once make one alert", async () => {
   assert.equal(app.pushes.length, before + 1);
 });
 
+test("a new alert goes out after it's sorted, or for a different problem", async () => {
+  const d = await ready();
+  const count = () => app.pushes.length;
+  const first = await ask(d);
+  let before = count();
+  const towed = await ask(d, { reason: "danger" });
+  assert.notEqual(towed.id, first.id);
+  assert.equal(count(), before + 1, "towing is never hidden behind an earlier alert");
+  assert.match(d.phone.open(last(app.pushes)).title, /towed/);
+
+  app.db.sql(`UPDATE alerts SET reply = 'coming5', replied_at = ${Date.now()} WHERE id = '${first.id}'`);
+  assert.equal((await ask(d)).id, first.id, "answered but not sorted: the same reply still helps");
+  await app.alert(`/${first.id}/thanks`, {});
+  await new Promise((r) => setTimeout(r, 500));
+  before = count();
+  const next = await ask(d);
+  assert.deepEqual([next.state, next.joined, next.id === first.id], ["waiting", false, false]);
+  assert.equal(count(), before + 1, "the owner thought it was over, so they're told");
+});
+
 test("no reply: one reminder that also goes by email, and Call only if the owner chose it", async () => {
   const d = await ready();
   const first = await ask(d);
