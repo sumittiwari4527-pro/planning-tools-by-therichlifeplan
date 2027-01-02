@@ -51,6 +51,7 @@ Share and transfer links don't need storing. Each one is signed with `TAG_LINK_S
 | `src/razorpay.ts` | Payment verification and prices (must match `api/razorpay/tag-create-order.ts`) |
 | `src/views.ts` | HTML pages |
 | `src/alerts.ts` | "Move your car" alerts: scan page API, owner's reply, settings, WhatsApp webhook |
+| `src/renewal.ts` | Paid yearly renewal of WhatsApp alerts, and its emails |
 | `src/alert-rules.ts` | Alert wording and limits (waiting time, monthly cap, tests a day) |
 | `migrations/` | Database tables (plain SQLite SQL) |
 | `scripts/create-batch.mjs` | Creates printed stock and its print files |
@@ -121,13 +122,15 @@ Someone scans, picks a reason and types the last 4 characters of the number plat
 | --- | --- | --- |
 | Push | Free | Always, on phones where the owner tapped Allow (up to 5) |
 | Email | Free within Resend's plan | When push and WhatsApp both failed, and for reminders |
-| WhatsApp | Meta charges per message | If the owner turned it on and confirmed the number with a test. Included for 1 year, 10 a month |
+| WhatsApp | Meta charges per message | If the owner turned it on and confirmed the number with a test. Included for 1 year, 10 a month, then an optional yearly renewal |
 
 - **Each owner turns alerts on** in their dashboard. Until they do, their scan page is exactly as before.
 - **Their number is hidden only after a test alert has reached them**, so nobody becomes unreachable. They can show it again.
 - **Countries:** `/admin/countries` has a switch for alerts and another for WhatsApp. Both start on for India and off elsewhere. The page also shows how many alerts and WhatsApp messages were sent.
 - **Limits** (in `src/alert-rules.ts`): one alert per sticker every 5 minutes and 20 a day, one reminder, 10 wrong plates in 15 minutes, 8 tests a day per owner. Owners can mute for an hour or report misuse.
 - **Emails:** alerts and reminders share the daily allowance. Reminders always leave 30 for alerts.
+- **If WhatsApp is the only option ticked** and it's used up, ended or down, the alert goes by email, so nobody is unreachable.
+- **WhatsApp renewal:** ₹49 a year in India, set per country on `/admin/countries` (0 = not sold). Offered from 30 days before the year ends. Each payment adds one year, paying early loses no days, and nothing is charged automatically. Two emails go out: 14 days before, and when it ends. Refund it in the Razorpay dashboard as usual: a full refund takes back that year and doesn't touch the sticker. Rules are in `src/renewal.ts`.
 - Alerts are deleted after 90 days. Nothing about the person who scanned is stored.
 
 ### Turn on push and email

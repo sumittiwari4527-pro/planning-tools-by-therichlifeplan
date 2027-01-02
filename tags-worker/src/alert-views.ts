@@ -243,14 +243,13 @@ const WHY: Record<string, string> = {
   country: "Not available in your country yet.",
   paid: "Available once this sticker is paid for.",
   number: "Add your number with its country code, like +919876543210, in the sticker's details first.",
-  ended: "The included year has ended. Your other alerts keep working.",
   month: `This month's ${WHATSAPP_PER_MONTH} alerts are used up. Your other alerts keep working.`,
 };
 
 export const alertsPage = (
   user: User,
   tag: Tag,
-  p: { siteOrigin: string; settings: AlertSettings | null; devices: { endpoint: string }[]; recent: Alert[]; whatsapp: WhatsAppState; pushKey?: string; email: boolean; flash?: { kind: "ok" | "err"; text: string } }
+  p: { siteOrigin: string; settings: AlertSettings | null; devices: { endpoint: string }[]; recent: Alert[]; whatsapp: WhatsAppState; /** Price of another year, where it's sold. */ yearly?: string; renew: boolean; pushKey?: string; email: boolean; flash?: { kind: "ok" | "err"; text: string } }
 ) => {
   const s = p.settings;
   const on = anyOn(s);
@@ -259,7 +258,7 @@ export const alertsPage = (
   const known = p.devices.map((d) => d.endpoint.slice(-24)).join(",");
   const turnOn = (label: string, main: boolean) => html`<button class="btn ${main ? "btn-main btn-big" : "btn-line"}" type="button" id="push-on" data-known="${known}">${label}</button><p class="flash err" id="push-msg" role="alert" hidden></p>${IPHONE_STEPS}`;
   const number = whatsappNumber(tag);
-  const waUsable = p.whatsapp.ok || p.whatsapp.why === "unverified" || p.whatsapp.why === "month";
+  const waUsable = p.whatsapp.ok || ["unverified", "month", "ended"].includes(p.whatsapp.why ?? "");
   const check = (name: string, checked: unknown, title: string, text: unknown, disabled = false) =>
     html`<label class="check"><input type="checkbox" name="${name}" value="1" ${checked ? "checked" : ""} ${disabled ? "disabled" : ""} /><span><b>${title}</b><br /><span class="muted">${text}</span></span></label>`;
   const radio = (value: string, title: string, text: string) =>
@@ -296,9 +295,10 @@ export const alertsPage = (
           ${p.whatsapp.why === "setup"
             ? ""
             : waUsable
-              ? html`${check("whatsapp", s!.whatsapp, "WhatsApp", whatsappWording(number))}
+              ? html`${check("whatsapp", s!.whatsapp, "WhatsApp", whatsappWording(number, p.yearly))}
                 <input type="hidden" name="whatsapp_shown" value="${number}" />
-                ${s!.whatsapp ? html`<p class="muted">${p.whatsapp.why === "unverified" ? html`<b>Not confirmed yet.</b> Send a test alert, then tap any reply in WhatsApp.` : html`${p.whatsapp.used} of ${WHATSAPP_PER_MONTH} used in the last 30 days.${s!.whatsapp_until ? ` Included until ${new Date(s!.whatsapp_until).toLocaleDateString("en-IN", { timeZone: tz, dateStyle: "medium" })}.` : ""}`}${p.whatsapp.why === "month" ? ` ${WHY.month}` : ""}</p>` : ""}`
+                ${p.whatsapp.why === "ended" ? html`<p class="muted"><b>Your WhatsApp year has ended.</b> Alerts still reach you by phone notification or email.</p>` : s!.whatsapp ? html`<p class="muted">${p.whatsapp.why === "unverified" ? html`<b>Not confirmed yet.</b> Send a test alert, then tap any reply in WhatsApp.` : html`${p.whatsapp.used} of ${WHATSAPP_PER_MONTH} used in the last 30 days.${s!.whatsapp_until ? ` On until ${new Date(s!.whatsapp_until).toLocaleDateString("en-IN", { timeZone: tz, dateStyle: "medium" })}.` : ""}`}${p.whatsapp.why === "month" ? ` ${WHY.month}` : ""}</p>` : ""}
+                ${p.renew ? html`<div class="actions"><a class="btn ${p.whatsapp.why === "ended" ? "btn-main" : "btn-line"}" href="/dashboard/${tag.id}/alerts/renew">Renew WhatsApp for ${p.yearly} a year</a></div>` : ""}`
               : check("whatsapp", false, "WhatsApp", WHY[p.whatsapp.why ?? "country"], true)}
         </div>
       </section>

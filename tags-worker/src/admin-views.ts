@@ -103,7 +103,7 @@ const batchRow = (b: BatchStats, money: boolean) => {
 
 // ---------------------------------------------------------------- overview
 
-export type Totals = { tags: Record<string, number>; orders: Record<string, number>; receivedMonth: number; kept: Record<string, number> };
+export type Totals = { tags: Record<string, number>; orders: Record<string, number>; receivedMonth: number; kept: Record<string, number>; renewals: { total: number; month: number; n: number } };
 
 export const adminHomePage = (p: Page, t: Totals, batches: BatchStats[], r: { ready: boolean; on_free: number; sent_30: number; failing: number }, refunded: number, paid: Map<string, PartnerPaid>) => {
   const money = p.access.money;
@@ -122,12 +122,12 @@ export const adminHomePage = (p: Page, t: Totals, batches: BatchStats[], r: { re
     ${p.access.team && r.ready && r.failing ? html`<div class="flash err" role="alert">${r.failing} reminder email${r.failing === 1 ? "" : "s"} couldn't be sent in the last 2 days. Check your Resend account.</div>` : ""}
     ${money
       ? html`<section class="stats four" aria-label="Money">
-          <div class="stat"><b>${rupees(t.orders.amount + batchSales + t.kept.total)}</b><span>Total sales</span></div>
+          <div class="stat"><b>${rupees(t.orders.amount + batchSales + t.kept.total + t.renewals.total)}</b><span>Total sales</span></div>
           <div class="stat"><b>${rupees(t.orders.amount)}</b><span>Website</span><small>${rupees(t.orders.amount_month)} this month</small></div>
           <div class="stat"><b>${rupees(batchSales)}</b><span>Amazon, shops, societies</span><small>${rupees(t.receivedMonth)} received this month</small></div>
           <div class="stat"><b class="${due ? "owed" : ""}">${rupees(due)}</b><span>Still to collect</span>${weOwe ? html`<small>You owe partners ${rupees(weOwe)}</small>` : ""}</div>
         </section>
-        ${t.kept.total ? html`<p class="muted">Total sales include <b>${rupees(t.kept.total)}</b> from customers who paid to keep a free sticker (${rupees(t.kept.month)} this month).</p>` : ""}`
+        ${t.kept.total ? html`<p class="muted">Total sales include <b>${rupees(t.kept.total)}</b> from customers who paid to keep a free sticker (${rupees(t.kept.month)} this month).</p>` : ""}${t.renewals.total ? html`<p class="muted">Total sales include <b>${rupees(t.renewals.total)}</b> from WhatsApp renewals (${rupees(t.renewals.month)} this month).</p>` : ""}`
       : ""}
     <section class="stats four" aria-label="Stickers">
       <div class="stat"><b>${t.tags.total}</b><span>Stickers made</span></div>
@@ -383,7 +383,7 @@ export const ordersPage = (p: Page, orders: AdminOrder[], refunds: Refund[], pag
     ${orders.length ? html`<div class="rows">${orders.map((o) => html`<div class="row"><div class="split"><div><b>${o.quantity} × ${o.delivery === "physical" ? "printed" : "download"}</b><p class="muted">${dateTime(o.created_at)} · ${o.theme}${o.country ? ` · ${countryName(o.country)}` : ""}</p></div><div style="text-align:right"><b>${o.refund_state === 1 ? html`<s>${paidText(o)}</s>` : paidText(o)}</b>${refundPill(o)}</div></div>
       <div class="nums">${o.total ? html`<span><b>${o.set_up}</b> of ${o.total} activated</span>` : html`<span>Post from your printed stock</span>`}<span style="overflow-wrap:anywhere">${o.emails ?? ""}</span><span>${o.buyer_phone}</span></div><p class="muted"><code style="overflow-wrap:anywhere">${o.id}</code></p></div>`)}</div>` : html`<div class="card empty"><h3>No orders here</h3></div>`}
     <div class="actions">${pageNo > 1 ? html`<a class="btn btn-line" href="/admin/orders?page=${pageNo - 1}">Newer</a>` : ""}${more ? html`<a class="btn btn-line" href="/admin/orders?page=${pageNo + 1}">Older</a>` : ""}</div>
-    ${refunds.length ? html`<section class="stack"><h2>Latest refunds</h2><div class="rows">${refunds.map((r) => html`<div class="row"><div class="split"><div><b>${r.tag_id ? html`Payment to keep sticker <a href="/admin/stickers?q=${r.tag_id}"><code>${r.tag_id}</code></a>` : "Website order"}</b><p class="muted">${dateTime(r.created_at)} · ${r.full ? "Full refund, paused until paid again" : "Part refund, stickers keep working"}</p></div><b>${cash(r.amount, r.currency)}</b></div><p class="muted" style="overflow-wrap:anywhere"><code>${r.order_id}</code> · <code>${r.payment_id}</code></p></div>`)}</div></section>` : ""}`);
+    ${refunds.length ? html`<section class="stack"><h2>Latest refunds</h2><div class="rows">${refunds.map((r) => html`<div class="row"><div class="split"><div><b>${r.tag_id ? html`${r.whatsapp ? "WhatsApp year for sticker" : "Payment to keep sticker"} <a href="/admin/stickers?q=${r.tag_id}"><code>${r.tag_id}</code></a>` : "Website order"}</b><p class="muted">${dateTime(r.created_at)} · ${r.whatsapp ? (r.full ? "Full refund, that year is taken back" : "Part refund") : r.full ? "Full refund, paused until paid again" : "Part refund, stickers keep working"}</p></div><b>${cash(r.amount, r.currency)}</b></div><p class="muted" style="overflow-wrap:anywhere"><code>${r.order_id}</code> · <code>${r.payment_id}</code></p></div>`)}</div></section>` : ""}`);
 
 // ---------------------------------------------------------------- customers
 
@@ -514,7 +514,8 @@ export const countriesPage = (p: Page, markets: Market[], sales: { country: stri
             : html`<p class="muted">${PRODUCTS[id].label}: India only for now.</p>`)}
           ${m.alerts === undefined ? "" : html`<input type="hidden" name="alerts_shown" value="1" /><div class="stack" style="gap:10px"><h3>“Move your car” alerts</h3>
             <label class="check"><input type="checkbox" name="alerts" value="1" ${m.alerts ? "checked" : ""} /><span><b>Owners can turn on alerts</b><br /><span class="muted">Push and email. Turning this off doesn't stop alerts for people who already have them.</span></span></label>
-            <label class="check"><input type="checkbox" name="whatsapp_alerts" value="1" ${m.whatsapp_alerts ? "checked" : ""} /><span><b>WhatsApp alerts too</b><br /><span class="muted">Meta charges you for each message, and prices differ by country. Turning this off stops WhatsApp messages there straight away.</span></span></label></div>`}
+            <label class="check"><input type="checkbox" name="whatsapp_alerts" value="1" ${m.whatsapp_alerts ? "checked" : ""} /><span><b>WhatsApp alerts too</b><br /><span class="muted">Meta charges you for each message, and prices differ by country. Turning this off stops WhatsApp messages there straight away.</span></span></label>
+            <label class="field">Another year of WhatsApp, per sticker<input type="number" name="whatsapp_year" min="0" max="100000" step="0.01" inputmode="decimal" value="${plain(m.whatsapp_year ?? 0)}" /><small>In the currency above. The first year is included. 0 = nobody can renew, and WhatsApp stops after the first year.</small></label></div>`}
           <div class="actions"><button class="btn btn-main" type="submit">Save</button></div></form>
         ${m.country === "IN" || m.country === ELSEWHERE ? "" : html`<form method="post" action="/admin/countries/remove"><input type="hidden" name="country" value="${m.country}" /><button class="btn btn-text" type="submit">Remove, and treat like Everywhere else</button></form>`}</details>`;
     })}</div>

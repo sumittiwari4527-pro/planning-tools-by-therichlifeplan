@@ -73,3 +73,36 @@ CREATE TABLE alert_consents (
 );
 CREATE INDEX alert_consents_user ON alert_consents(user_id, id);
 CREATE INDEX alert_settings_wa ON alert_settings(whatsapp_verified) WHERE whatsapp_verified != '';
+
+-- Another year of WhatsApp alerts, in the country's currency (smallest unit). 0 = no renewals sold there. Push and email stay free.
+ALTER TABLE markets ADD COLUMN whatsapp_year INTEGER NOT NULL DEFAULT 0;
+UPDATE markets SET whatsapp_year = 4900 WHERE country = 'IN';
+
+-- Every paid row adds one year, once. Unpaid rows are kept, so a late payment still counts.
+CREATE TABLE whatsapp_payments (
+  order_id      TEXT PRIMARY KEY,
+  tag_id        TEXT NOT NULL REFERENCES tags(id),
+  user_id       TEXT NOT NULL REFERENCES users(id),
+  amount        INTEGER NOT NULL,
+  currency      TEXT NOT NULL,
+  amount_inr    INTEGER,
+  refunded_inr  INTEGER NOT NULL DEFAULT 0,
+  payment_id    TEXT,
+  created_at    INTEGER NOT NULL,
+  paid_at       INTEGER
+);
+CREATE INDEX whatsapp_payments_tag ON whatsapp_payments(tag_id, created_at);
+CREATE INDEX whatsapp_payments_payment ON whatsapp_payments(payment_id) WHERE payment_id IS NOT NULL;
+
+-- Emails saying the WhatsApp year is ending. One of each kind per year, so nobody gets the same one twice.
+CREATE TABLE whatsapp_reminders (
+  tag_id    TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+  until     INTEGER NOT NULL,
+  stage     TEXT NOT NULL CHECK (stage IN ('soon', 'ended')),
+  attempts  INTEGER NOT NULL DEFAULT 1,
+  tried_at  INTEGER NOT NULL,
+  sent_at   INTEGER,
+  PRIMARY KEY (tag_id, until, stage)
+);
+CREATE INDEX whatsapp_reminders_sent ON whatsapp_reminders(sent_at);
+CREATE INDEX alert_settings_until ON alert_settings(whatsapp_until) WHERE whatsapp = 1;

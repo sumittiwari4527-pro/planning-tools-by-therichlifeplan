@@ -106,5 +106,5 @@ export const isOver = (a: Alert, at = Date.now()) => at - a.created_at > LINK_LI
 
 /** Where WhatsApp alerts for a sticker go. Needs the country code. */
 export const whatsappNumber = (t: Pick<Tag, "whatsapp_phone" | "phone">) => [t.whatsapp_phone, t.phone].find((n) => n.startsWith("+")) ?? "";
-export const whatsappWording = (phone: string) =>
-  `Send alerts about my car to me on WhatsApp at ${phone}, from RichLifeTools. Included for 1 year, up to ${WHATSAPP_PER_MONTH} alerts a month. I can turn this off here or reply STOP.`;
+export const whatsappWording = (phone: string, yearly?: string) =>
+  `Send alerts about my car to me on WhatsApp at ${phone}, from RichLifeTools. The first year is included, up to ${WHATSAPP_PER_MONTH} alerts a month.${yearly ? ` After that it's ${yearly} a year, only if I choose to renew.` : ""} I can turn this off here or reply STOP.`;

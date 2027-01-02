@@ -190,10 +190,13 @@ export const createAlertsDb = (db: D1Database) => ({
   },
 });
 export type AlertsDb = ReturnType<typeof createAlertsDb>;
-/** Emails used by alerts since a time. 0 before migration 0010. Shared with reminders, which use the same daily allowance. */
+/** Emails used by alerts and WhatsApp renewals since a time. 0 before migration 0010. Shared with reminders, which use the same daily allowance. */
 export const alertEmailsSince = async (db: D1Database, since: number) => {
   try {
-    return (await db.prepare("SELECT COALESCE(SUM(emails_sent), 0) AS n FROM alerts WHERE created_at > ?").bind(since).first<{ n: number }>())!.n;
+    return (await db
+      .prepare("SELECT (SELECT COALESCE(SUM(emails_sent), 0) FROM alerts WHERE created_at > ?1) + (SELECT COUNT(*) FROM whatsapp_reminders WHERE sent_at > ?1) AS n")
+      .bind(since)
+      .first<{ n: number }>())!.n;
   } catch (error) {
     if (missing(error)) return 0;
     throw error;

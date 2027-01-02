@@ -497,11 +497,14 @@ admin.post("/countries", need("team"), async (c) => {
     if (price === null || (on && (price ?? 0) < 100)) return renderCountries(c, `${countryName(country)}: enter a price of at least 1 for ${PRODUCTS[id].label.toLowerCase()}, or turn it off.`, country);
     products[id] = { on, price: allowed ? price : 0 };
   }
+  const year = paise(f.whatsapp_year || "0", 100_000);
+  if (year === null || (year > 0 && year < 100)) return renderCountries(c, `${countryName(country)}: enter a WhatsApp renewal price of at least 1, or 0 for none.`, country);
   await adb(c).saveMarket({ country, currency: f.currency, products });
   if (old.alerts !== undefined && f.alerts_shown === "1") {
     const [alerts, whatsapp] = [f.alerts === "1", f.whatsapp_alerts === "1"];
-    await adb(c).saveMarketAlerts(country, alerts, whatsapp);
-    if (alerts !== old.alerts || whatsapp !== old.whatsapp_alerts) await log(c, `Alerts in ${countryName(country)}: ${alerts ? "on" : "off"}, WhatsApp ${whatsapp ? "on" : "off"}`);
+    await adb(c).saveMarketAlerts(country, alerts, whatsapp, year!);
+    if (alerts !== old.alerts || whatsapp !== old.whatsapp_alerts || year !== old.whatsapp_year)
+      await log(c, `Alerts in ${countryName(country)}: ${alerts ? "on" : "off"}, WhatsApp ${whatsapp ? `on, ${year ? `${showMoney(year, f.currency)} a year` : "no renewals"}` : "off"}`);
   }
   await log(c, `Country ${countryName(country)}: ${PRODUCT_IDS.filter((id) => canSell(id, country)).map((id) => `${PRODUCTS[id].label.toLowerCase()} ${products[id].on ? showMoney(products[id].price, f.currency) : "off"}`).join(", ")}`);
   return c.redirect(`/admin/countries?done=country&open=${country === ELSEWHERE ? "*" : country}`);

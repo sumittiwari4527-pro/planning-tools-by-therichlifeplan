@@ -12,7 +12,7 @@ export function PrivacyPolicyPage() {
           <h1 className="text-4xl sm:text-5xl font-bold tracking-tight mb-4" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>
             Privacy Policy
           </h1>
-          <p className="text-[#c4cad9]">Last updated: 24 December 2026</p>
+          <p className="text-[#c4cad9]">Last updated: 2 January 2027</p>
         </div>
       </section>
 
@@ -45,6 +45,8 @@ export function PrivacyPolicyPage() {
               <li><strong>Account information:</strong> if you sign in with Google, your name, email address, and Google account identifier. We do not receive your Google password and do not access your Gmail, contacts, or files.</li>
               <li><strong>Sticker scan activity:</strong> the time a sticker page was opened and which contact button was used. We do not store the IP address, location, or device details of the person who scanned in this scan log.</li>
               <li><strong>Country and time zone:</strong> worked out from your internet connection when you visit our sticker pages, so we can show local prices, dates and emergency numbers. We save your country and time zone with your account, order or sticker, but not your exact location. For someone scanning a sticker, the country is used to show the page and is not saved.</li>
+              <li><strong>Alerts about your vehicle (if you turn them on):</strong> the address and keys your browser gives us for sending notifications to your phone or computer, which alert options you chose, the reason and time of each alert, your reply, and whether it was sent by notification, email or WhatsApp. For WhatsApp, we also keep the number you agreed to, the wording you were shown, and the date and time.</li>
+              <li><strong>Sending an alert to an owner:</strong> if you scan a sticker and alert its owner, we save the reason you chose, the time, and whether you sent a reminder or a thank-you. We do not ask for or save your name or phone number with the alert. The part of the number plate you type is only checked and is not saved.</li>
               <li><strong>Your choice about offers:</strong> whether you agreed to receive offers by email or WhatsApp, the address or number, the wording you were shown, your country, and the date and time.</li>
               <li><strong>Transaction information:</strong> order number, payment status, payment identifier, product purchased, currency, and related transaction metadata. We do not intentionally collect or store your full card number or banking credentials.</li>
               <li><strong>Technical information:</strong> information that may be automatically provided by your browser, hosting provider, security services, or third-party payment/form providers, such as IP address, device/browser information, timestamps, and request information.</li>
@@ -60,6 +62,8 @@ export function PrivacyPolicyPage() {
               <li>responding to enquiries and providing customer support;</li>
               <li>processing and confirming purchases and payments;</li>
               <li>creating, delivering, and supporting Smart Parking Stickers and digital products;</li>
+              <li>sending the vehicle alerts you turned on, showing your reply to the person waiting, and telling you before your WhatsApp alerts end;</li>
+              <li>limiting repeated or abusive alerts;</li>
               <li>communicating about an order, support request, or service issue;</li>
               <li>sending offers and news about our products, only if you agreed. You can stop at any time in your account or with the unsubscribe link in each email, and this does not affect your stickers;</li>
               <li>preventing fraud, misuse, security incidents, and unauthorized transactions;</li>
@@ -80,6 +84,7 @@ export function PrivacyPolicyPage() {
             <h2>7. Smart Parking Sticker and QR data</h2>
             <p><strong>Stickers managed from an account:</strong> the QR code contains only a random sticker ID. The details you enter are stored in our database and shown to people who scan the sticker, according to the contact options you turn on. You can edit them by signing in to your account.</p>
             <p><strong>Earlier stickers:</strong> the QR code itself contains your name, phone number, email address (if supplied), vehicle identifier, and sticker/order information in encrypted form. These details cannot be changed after the sticker is created.</p>
+            <p><strong>Vehicle alerts:</strong> if you turn on alerts, people who scan your sticker can ask you to move your vehicle or tell you about a problem, and they see the reply you choose. Once you confirm a test alert, your Call, WhatsApp and Email options are hidden from the scan page unless you choose to show them. Your name, if you added it, part of your vehicle number, and your emergency contact, if turned on, stay visible. You can turn alerts off at any time in your account, or reply STOP to end WhatsApp alerts.</p>
             <p>In both cases, treat sticker details as information that may be viewed by anyone who obtains or scans the sticker. If you add an emergency contact, please make sure that person agrees to their number being shown.</p>
             <p>We recommend including only information you are comfortable making available to a person who scans the sticker. We do not guarantee that encryption or any internet-connected service can never be compromised.</p>
           </section>
@@ -93,7 +98,9 @@ export function PrivacyPolicyPage() {
               <li><strong>FormSubmit</strong> for transmitting contact and order-notification form submissions to our support email;</li>
               <li><strong>Google</strong> for signing in to your account. We use your Google name and email only to identify you and keep your stickers in your account;</li>
               <li><strong>Cloudflare</strong> for hosting the sticker pages, accounts, and their database;</li>
-              <li><strong>Resend</strong> for sending emails about your stickers, such as a reminder before a free period ends;</li>
+              <li><strong>Resend</strong> for sending emails about your stickers, such as vehicle alerts and reminders before a free period or WhatsApp alerts end;</li>
+              <li><strong>Your browser's notification service</strong> (such as Google, Apple, Mozilla or Microsoft), if you turn on notifications. It delivers them to your device. The content of each alert is encrypted so that only your browser can read it;</li>
+              <li><strong>Meta (WhatsApp)</strong>, if you turn on WhatsApp alerts. We send Meta your WhatsApp number, your name if you added it, your vehicle number and the alert, and Meta sends us your reply;</li>
               <li><strong>Meta</strong> (Facebook and Instagram) for measuring and improving our advertising through the Meta Pixel. Meta may link this information to your Meta account and use it under its own privacy policy;</li>
               <li>website hosting, content delivery, security, email, analytics, or other infrastructure providers we may use from time to time.</li>
             </ul>
@@ -114,6 +121,7 @@ export function PrivacyPolicyPage() {
 
           <section>
             <h2>11. Data retention</h2>
+            <p><strong>Vehicle alerts</strong> are deleted after 90 days. We keep your notification address until your browser tells us it no longer works, you replace it with newer devices, or you ask us to delete it. We keep a record of your choice about WhatsApp alerts as proof of your permission.</p>
             <p>We retain personal data only for as long as reasonably necessary for the purpose for which it was collected, including customer support, order fulfilment, accounting, fraud prevention, legal compliance, and dispute resolution. Retention periods can vary by the type of information and by the requirements of our service providers and applicable law.</p>
           </section>
 

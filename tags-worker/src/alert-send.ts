@@ -114,7 +114,8 @@ export const deliver = async (env: Bindings, tag: Tag, s: AlertSettings, alert: 
     return sendWhatsApp(env, whatsappNumber(tag), { name: tag.display_name, vehicle: tag.vehicle_no, message: test ? "This is a test alert. Tap any reply to confirm it works" : title }, alert.reply_key);
   };
   const [push, waId] = await Promise.all([s.push ? pushToOwner(env, alert.user_id, message, alert.reply_key) : 0, byWhatsApp()]);
-  const to = s.email && (reminder || (!push && !waId)) ? await ownerEmail(env, alert.user_id) : undefined;
+  // Someone who only chose WhatsApp still hears about their car when it's used up, ended or down.
+  const to = (s.email || !s.push) && (reminder || (!push && !waId)) ? await ownerEmail(env, alert.user_id) : undefined;
   const email = to && (await sendEmail(env, to, tag, alert, reminder)) ? 1 : 0;
   await adb.saveSent(alert.id, { push, email, waId });
   return push + email + (waId ? 1 : 0);
@@ -127,7 +128,7 @@ export const whatsappFailed = async (env: Bindings, messageId: string) => {
   if (!alert || alert.push_sent || alert.emails_sent || alert.reply) return;
   const tag = await createDb(env.DB).getTag(alert.tag_id);
   const s = tag && (await adb.settings(tag.id, alert.user_id));
-  const to = s?.email && tag?.owner_id === alert.user_id && !isPaused(tag) ? await ownerEmail(env, alert.user_id) : undefined;
+  const to = s && (s.email || !s.push) && tag?.owner_id === alert.user_id && !isPaused(tag) ? await ownerEmail(env, alert.user_id) : undefined;
   if (tag && to && (await sendEmail(env, to, tag, alert, false))) await adb.saveSent(alert.id, { push: 0, email: 1, waId: null });
 };
 

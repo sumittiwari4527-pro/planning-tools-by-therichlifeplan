@@ -1,3 +1,6 @@
+import type { Context } from "hono";
+import { devLoginAllowed } from "./auth";
+import type { Env } from "./env";
 import { cleanEmail, cleanPhone, hmacSha256Hex, timingSafeEqualStr } from "./util";
 
 /** Ticket designs, then the first designs (kept so older orders still load). */
@@ -29,7 +32,13 @@ export class NotATagOrder extends Error {}
 /** Razorpay answered, and doesn't know this order (for example it was made with old keys). */
 export class NotFoundAtRazorpay extends Error {}
 
-type Creds = { keyId: string; keySecret: string; apiBase?: string };
+export type Creds = { keyId: string; keySecret: string; apiBase?: string };
+export const razorpayCreds = (c: Context<Env>): Creds => ({
+  keyId: c.env.RAZORPAY_KEY_ID,
+  keySecret: c.env.RAZORPAY_KEY_SECRET,
+  // Local testing only: point at a fake Razorpay. Ignored unless the request is to localhost.
+  apiBase: devLoginAllowed(c) ? c.env.RAZORPAY_API_BASE : undefined,
+});
 
 const fetchRazorpay = async (path: string, { keyId, keySecret, apiBase }: Creds, body?: unknown) => {
   const res = await fetch(`${apiBase || "https://api.razorpay.com/v1"}/${path}`, {
@@ -137,17 +146,21 @@ export const checkPaymentSignature = async (
 // ---------- one payment to keep a free sticker ----------
 
 /** The amount comes from our database, never from the browser. */
-export const createKeepOrder = async (tagId: string, amount: number, currency: string, creds: Creds): Promise<string> => {
+const createTagOrder = async (kind: "keep" | "whatsapp", tagId: string, amount: number, currency: string, creds: Creds): Promise<string> => {
   const order = await fetchRazorpay("orders", creds, {
     amount,
     currency,
-    receipt: `keep-${tagId}`,
+    receipt: `${kind}-${tagId}`,
     partial_payment: false,
-    notes: { product: "smart-tag-keep", tag: tagId },
+    notes: { product: `smart-tag-${kind}`, tag: tagId },
   });
   if (!/^order_[A-Za-z0-9]+$/.test(String(order.id))) throw new Error("Razorpay didn't return an order.");
   return order.id;
 };
+
+export const createKeepOrder = (tagId: string, amount: number, currency: string, creds: Creds) => createTagOrder("keep", tagId, amount, currency, creds);
+/** One more year of WhatsApp alerts. */
+export const createRenewalOrder = (tagId: string, amount: number, currency: string, creds: Creds) => createTagOrder("whatsapp", tagId, amount, currency, creds);
 
 /** The captured payment for one of our saved orders, or null if it hasn't been paid. */
 export const findKeepPayment = async (saved: { order_id: string; amount: number; currency?: string }, creds: Creds): Promise<{ id: string; amountInr: number | null } | null> => {

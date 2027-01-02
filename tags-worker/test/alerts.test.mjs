@@ -253,7 +253,7 @@ test("countries: off means no new sign-ups, and people who have alerts keep them
   const d = await ready({}, "US|America/New_York").catch(() => null);
   assert.equal(d, null, "off outside India to start with");
   const inIndia = await ready();
-  const saved = { country: "IN", currency: "INR", on_digital: "1", price_digital: "99", on_physical: "1", price_physical: "399", alerts_shown: "1" };
+  const saved = { country: "IN", currency: "INR", on_digital: "1", price_digital: "99", on_physical: "1", price_physical: "399", alerts_shown: "1", whatsapp_year: "49" };
   await owner.post("/admin/countries", saved);
   const late = await driver();
   assert.equal((await late.me.get(late.settings)).status, 404);
@@ -273,6 +273,87 @@ test("free stickers: no WhatsApp until paid, and alerts pause with everything el
   assert.equal((await ask(d)).status, 404);
 });
 
+/** A driver whose WhatsApp works, with the year ending in some days. */
+const onWhatsApp = async (phone, days) => {
+  const d = await ready({ phone });
+  await d.me.post(d.settings, { push: "1", whatsapp: "1", whatsapp_shown: phone, privacy: "nobody" });
+  app.db.sql(`UPDATE alert_settings SET whatsapp_verified = '${phone}', whatsapp_until = ${Date.now() + days * DAY} WHERE tag_id = '${d.id}'`);
+  d.until = () => app.db.query(`SELECT whatsapp_until AS n FROM alert_settings WHERE tag_id = '${d.id}'`)[0].n;
+  return d;
+};
+
+test("renewal: offered near the end, adds exactly one year per payment, and is refundable", async () => {
+  const d = await onWhatsApp("+919833334444", 60);
+  const renew = `${d.settings}/renew`;
+  assert.doesNotMatch((await d.me.get(d.settings)).text, /Renew WhatsApp/);
+  assert.equal((await d.me.post(`${renew}/order`)).status, 409, "too early");
+  app.db.sql(`UPDATE alert_settings SET whatsapp_until = ${Date.now() + 10 * DAY} WHERE tag_id = '${d.id}'`);
+  const before = d.until();
+  assert.match((await d.me.get(d.settings)).text, /₹49 a year, only if I choose to renew[\s\S]*Renew WhatsApp for ₹49 a year/);
+  assert.match((await d.me.get(renew)).text, /adds 1 year after that date[\s\S]*Nothing is charged automatically[\s\S]*stay free/);
+
+  const order = JSON.parse((await d.me.post(`${renew}/order`)).text);
+  assert.equal(order.amount, 4900);
+  assert.equal(JSON.parse((await d.me.post(`${renew}/order`)).text).orderId, order.orderId, "same order when opened twice");
+  const nosy = await app.person("nosy2@example.com");
+  assert.equal((await nosy.post(`${renew}/order`)).status, 401);
+  const proof = app.pay(order.orderId);
+  const other = await onWhatsApp("+919833335555", 10);
+  assert.equal((await other.me.post(`${other.settings}/renew/confirm`, proof)).status, 400, "someone else's payment");
+  assert.match((await d.me.post(`${renew}/confirm`, proof)).to, /renewed=1/);
+  assert.equal(await app.webhook(proof), 200);
+  await d.me.post(`${renew}/confirm`, proof);
+  assert.equal(d.until(), before + 365 * DAY, "early payment loses no days, and counts once");
+  assert.equal((await d.me.post(`${renew}/order`)).status, 409);
+  assert.match((await owner.get("/admin")).text, /₹49<\/b> from WhatsApp renewals/);
+
+  app.refund(proof);
+  await app.hourly();
+  await app.hourly();
+  assert.equal(d.until(), before, "a refund takes back that year, once");
+  assert.match(await app.scan(d.id), /Ask owner to move car/, "the sticker itself isn't affected");
+  assert.match((await owner.get("/admin/orders")).text, /WhatsApp year for sticker/);
+});
+
+test("renewal after the year ended starts today, even if the tab was closed", async () => {
+  const d = await onWhatsApp("+919833336666", -40);
+  await d.me.post(d.settings, { push: "1", whatsapp: "1", whatsapp_shown: "+919833336666", privacy: "nobody" });
+  assert.equal(app.db.query(`SELECT whatsapp FROM alert_settings WHERE tag_id = '${d.id}'`)[0].whatsapp, 1, "saving other settings doesn't untick it");
+  const { orderId } = JSON.parse((await d.me.post(`${d.settings}/renew/order`)).text);
+  assert.equal(await app.webhook(app.pay(orderId)), 200);
+  assert.ok(Math.abs(d.until() - Date.now() - 365 * DAY) < MIN);
+  const before = app.whatsapps.length;
+  await ask(d);
+  assert.equal(app.whatsapps.length, before + 1);
+});
+
+test("ended: renewal emails once each, email alerts stay free, and nothing after paying", async () => {
+  const soon = await onWhatsApp("+919833337777", 10);
+  const ended = await onWhatsApp("+919833338888", -1);
+  const mine = (d) => app.emails.filter((e) => e.to[0] === d.email);
+  await app.hourly();
+  await app.hourly();
+  assert.match(mine(soon)[0].subject, /WhatsApp alerts end on/);
+  assert.match(mine(ended)[0].subject, /WhatsApp alerts have ended/);
+  assert.match(mine(ended)[0].text, /₹49[\s\S]*alerts\/renew[\s\S]*Nothing is charged automatically/);
+  assert.deepEqual([mine(soon).length, mine(ended).length], [1, 1]);
+
+  // Only WhatsApp was ticked: once it ends, they must still hear about their car.
+  app.db.sql(`UPDATE alert_settings SET push = 0, email = 0 WHERE tag_id = '${ended.id}'`);
+  assert.equal((await ask(ended)).state, "waiting");
+  assert.match(last(app.emails).subject, /Please move your car/);
+});
+
+test("renewal price: set per country, and 0 means not sold", async () => {
+  const d = await onWhatsApp("+919833339999", 5);
+  const saved = { country: "IN", currency: "INR", on_digital: "1", price_digital: "99", on_physical: "1", price_physical: "399", alerts_shown: "1", alerts: "1", whatsapp_alerts: "1" };
+  await owner.post("/admin/countries", { ...saved, whatsapp_year: "0" });
+  assert.doesNotMatch((await d.me.get(d.settings)).text, /Renew WhatsApp|a year, only if/);
+  assert.equal((await owner.post("/admin/countries", { ...saved, whatsapp_year: "0.5" })).status, 400);
+  await owner.post("/admin/countries", { ...saved, whatsapp_year: "79" });
+  assert.equal(JSON.parse((await d.me.post(`${d.settings}/renew/order`)).text).amount, 7900);
+});
+
 test("old alerts are deleted, and reminders leave emails free for alerts", async () => {
   const d = await ready();
   const a = await ask(d);
@@ -286,7 +367,7 @@ test("old alerts are deleted, and reminders leave emails free for alerts", async
 // Last, because it takes the alert tables away.
 test("before the database update, everything else works and alerts stay hidden", async () => {
   const d = await driver();
-  app.db.sql(`DROP TABLE alerts; DROP TABLE push_devices; DROP TABLE alert_settings; DROP TABLE alert_consents; ALTER TABLE markets DROP COLUMN alerts; ALTER TABLE markets DROP COLUMN whatsapp_alerts;`);
+  app.db.sql(`DROP TABLE whatsapp_reminders; DROP TABLE whatsapp_payments; DROP TABLE alerts; DROP TABLE push_devices; DROP TABLE alert_settings; DROP TABLE alert_consents; ALTER TABLE markets DROP COLUMN alerts; ALTER TABLE markets DROP COLUMN whatsapp_alerts; ALTER TABLE markets DROP COLUMN whatsapp_year;`);
   assert.match(await app.scan(d.id), /Please contact the owner[\s\S]*9811112222/);
   const page = await d.me.get(`/dashboard/${d.id}`);
   assert.equal(page.status, 200);
@@ -294,5 +375,8 @@ test("before the database update, everything else works and alerts stay hidden",
   assert.equal((await d.me.get(d.settings)).status, 404);
   assert.equal((await owner.get("/admin/countries")).status, 200);
   assert.equal((await owner.post("/admin/countries", { country: "IN", currency: "INR", on_digital: "1", price_digital: "99" })).status, 302);
+  for (const page of ["/admin", "/admin/orders"]) assert.equal((await owner.get(page)).status, 200, page);
+  const order = app.pay(app.order(9900, "INR", { unitPrice: "9900", country: "IN" }));
+  assert.equal(await app.webhook(order), 200);
   assert.match(await app.hourly(), /ok|ran/i);
 });

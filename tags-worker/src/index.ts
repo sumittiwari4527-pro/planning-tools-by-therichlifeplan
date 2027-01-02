@@ -27,9 +27,10 @@ import { CHANNELS, consentWording } from "./consent";
 import { canPay, freeUntil, isPaused } from "./free-period";
 import { geo } from "./geo";
 import { sendReminders } from "./reminders";
+import { renewalByOrder, sendRenewals, settleRenewal } from "./renewal";
 import { applyRefunds, checkRefunds } from "./refunds";
 import { countryName, ELSEWHERE, emergencyNumber, isCountry, marketFor, PRODUCT_IDS } from "./markets";
-import { checkPaymentSignature, createKeepOrder, findKeepPayment, loadPaidTagOrder, NotATagOrder, NotFoundAtRazorpay, verifyTagOrderPayment, type VerifiedTagOrder } from "./razorpay";
+import { checkPaymentSignature, createKeepOrder, findKeepPayment, loadPaidTagOrder, NotATagOrder, NotFoundAtRazorpay, razorpayCreds, verifyTagOrderPayment, type VerifiedTagOrder } from "./razorpay";
 import {
   activationToken,
   cleanEmail,
@@ -59,9 +60,9 @@ const loginRedirect = (c: Ctx) => {
   return c.redirect(`/login?next=${encodeURIComponent(url.pathname + url.search)}`);
 };
 
-// The payment page only: Razorpay's bank pop-ups must be able to report back, and it checks which site opened it.
+// The payment pages only: Razorpay's bank pop-ups must be able to report back, and it checks which site opened it.
 // Registered before secureHeaders so these win.
-app.use(`/dashboard/:id{${TAG_ID_PATTERN}}/pay`, async (c, next) => {
+app.on("GET", [`/dashboard/:id{${TAG_ID_PATTERN}}/pay`, `/dashboard/:id{${TAG_ID_PATTERN}}/alerts/renew`], async (c, next) => {
   await next();
   c.header("Cross-Origin-Opener-Policy", "unsafe-none");
   c.header("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -220,13 +221,6 @@ app.get("/api/store", async (c) => {
   });
 });
 
-const razorpayCreds = (c: Ctx) => ({
-  keyId: c.env.RAZORPAY_KEY_ID,
-  keySecret: c.env.RAZORPAY_KEY_SECRET,
-  // Local testing only: point at a fake Razorpay. Ignored unless the request is to localhost.
-  apiBase: devLoginAllowed(c) ? c.env.RAZORPAY_API_BASE : undefined,
-});
-
 /** Saves a paid order and its stickers. Safe to call more than once for the same order. */
 const saveOrder = (c: Ctx, verified: VerifiedTagOrder) =>
   db(c).createOrder(
@@ -292,6 +286,9 @@ app.post("/api/razorpay/webhook", async (c) => {
       if (!keep.paid_at && !(await settleKeepPayment(c, keep))) return c.json({ error: "Payment isn't captured yet." }, 500);
       return c.json({ ok: true });
     }
+    // Another year of WhatsApp alerts?
+    const renewal = await renewalByOrder(c.env.DB, String(payment.order_id));
+    if (renewal) return (await settleRenewal(c.env.DB, renewal, razorpayCreds(c))) ? c.json({ ok: true }) : c.json({ error: "Payment isn't captured yet." }, 500);
     await saveOrder(c, await loadPaidTagOrder(String(payment.order_id), String(payment.id), razorpayCreds(c)));
     return c.json({ ok: true });
   } catch (error) {
@@ -883,5 +880,7 @@ export default {
     await createAlertsDb(env.DB).cleanUp().catch((error) => console.error("Old alerts not deleted", error));
     const result = await sendReminders(env);
     if (result.sent || result.failed) console.log("Reminders", result);
+    const renewals = await sendRenewals(env);
+    if (renewals.sent || renewals.failed) console.log("WhatsApp renewals", renewals);
   },
 };

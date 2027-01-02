@@ -578,25 +578,41 @@ export const acceptTransferPage = (user: User, tagId: string, token: string, sit
 
 // ---------------------------------------------------------------- pay to keep a free sticker
 
+/** What's being paid for. `here` also answers /order and /confirm. */
+type Payment = { here: string; paidUrl: string; title: string; heading: unknown; price: string; text: string; points: unknown[]; description: string };
+
 export const payPage = (user: User, tag: Tag, opts: { siteOrigin: string; keyId: string }) => {
   const price = money(tag.keep_price ?? 0, tag.keep_currency);
+  return paymentPage(user, tag, opts, {
+    here: `/dashboard/${tag.id}/pay`,
+    paidUrl: `/dashboard/${tag.id}?paid=1`,
+    title: "Keep your sticker",
+    heading: freeState(tag) === "due" ? html`<p class="muted" style="margin-bottom:6px;font-size:15px"><b>Step 2 of 2</b></p><h1>Pay once to start</h1>` : html`<h1>Keep your sticker</h1>`,
+    price,
+    text: freeText(tag),
+    points: ["One payment for this sticker. No yearly fee.", freeState(tag) === "free" ? "You can pay now or wait until the free period ends." : "Your contact buttons work as soon as the payment is confirmed."],
+    description: "Smart Parking Sticker, one-time payment",
+  });
+};
+
+export const paymentPage = (user: User, tag: Tag, opts: { siteOrigin: string; keyId: string }, p: Payment) => {
+  const price = p.price;
   return shell(
-    { title: "Keep your sticker", siteOrigin: opts.siteOrigin, user, payment: true },
+    { title: p.title, siteOrigin: opts.siteOrigin, user, payment: true },
     html`<div class="stack" style="max-width:560px;margin:0 auto">
       ${crumbs(tag.vehicle_no || "Sticker")}
-      <div>${freeState(tag) === "due" ? html`<p class="muted" style="margin-bottom:6px;font-size:15px"><b>Step 2 of 2</b></p><h1>Pay once to start</h1>` : html`<h1>Keep your sticker</h1>`}</div>
+      <div>${p.heading}</div>
       <section class="card stack">
         <div class="split" style="align-items:center"><span class="plate">${tag.vehicle_no || tag.id}</span><b style="font-size:26px">${price}</b></div>
-        <p>${freeText(tag)}</p>
+        <p>${p.text}</p>
         <ul class="muted" style="margin:0;padding-left:18px;display:grid;gap:6px">
-          <li>One payment for this sticker. No yearly fee.</li>
-          <li>${freeState(tag) === "free" ? "You can pay now or wait until the free period ends." : "Your contact buttons work as soon as the payment is confirmed."}</li>
+          ${p.points.map((x) => html`<li>${x}</li>`)}
         </ul>
         <div id="pay-error" class="flash err" role="alert" hidden></div>
         <button id="pay" class="btn btn-main btn-big" type="button">Pay ${price}</button>
         <p class="muted">UPI, card or net banking, handled by Razorpay. <a href="${opts.siteOrigin}/refund-policy">Refund policy</a></p>
       </section>
-      <form id="confirm" method="post" action="/dashboard/${tag.id}/pay/confirm">
+      <form id="confirm" method="post" action="${p.here}/confirm">
         <input type="hidden" name="razorpay_order_id" /><input type="hidden" name="razorpay_payment_id" /><input type="hidden" name="razorpay_signature" />
       </form>
     </div>
@@ -604,21 +620,21 @@ export const payPage = (user: User, tag: Tag, opts: { siteOrigin: string; keyId:
     <script>
       (function () {
         var button = document.getElementById("pay"), error = document.getElementById("pay-error"), form = document.getElementById("confirm");
-        var label = button.textContent, here = ${raw(JSON.stringify(`/dashboard/${tag.id}`))};
+        var label = button.textContent, here = ${raw(JSON.stringify(p.here))};
         function ready() { button.disabled = false; button.textContent = label; }
         function fail(text) { error.textContent = text; error.hidden = false; ready(); }
         button.addEventListener("click", function () {
           error.hidden = true;
           if (!window.Razorpay) return fail("The payment window didn't load. Check your connection, turn off any ad blocker and try again.");
           button.disabled = true; button.textContent = "Opening payment…";
-          fetch(here + "/pay/order", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+          fetch(here + "/order", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
             .then(function (r) { return r.json(); })
             .then(function (o) {
-              if (o.paid) { location.href = here + "?paid=1"; return; }
+              if (o.paid) { location.href = ${raw(JSON.stringify(p.paidUrl))}; return; }
               if (!o.orderId) throw new Error(o.error);
               new window.Razorpay({
                 key: ${raw(JSON.stringify(opts.keyId))}, order_id: o.orderId, amount: o.amount, currency: o.currency,
-                name: "RichLifeTools", description: "Smart Parking Sticker, one-time payment",
+                name: "RichLifeTools", description: ${raw(JSON.stringify(p.description))},
                 prefill: { email: ${raw(JSON.stringify(user.email).replace(/</g, "\\u003c"))}, contact: ${raw(JSON.stringify(tag.phone))} },
                 theme: { color: "#4f46e5" },
                 modal: { ondismiss: ready },

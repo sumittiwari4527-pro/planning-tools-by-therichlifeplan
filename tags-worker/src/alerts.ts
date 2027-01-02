@@ -1,17 +1,20 @@
 // "Ask owner to move car": the scan page's API, the owner's reply, alert settings and WhatsApp's webhook.
 import { Hono } from "hono";
+import { html } from "hono/html";
 import type { Context } from "hono";
-import { accountMessagePage } from "./account-views";
+import { accountMessagePage, paymentPage } from "./account-views";
 import { createAlertsDb } from "./alerts-db";
-import { anyOn, isMuted, isOver, isReason, isReply, MUTE, plateMatches, PRIVACY, privacyNow, remindAt, REPLIES, TESTS_PER_DAY, WAIT, whatsappNumber, whatsappWording, WRONG_TRIES, WRONG_WINDOW, type Alert, type AlertSettings, type Privacy } from "./alert-rules";
+import { anyOn, isMuted, isOver, isReason, isReply, MUTE, plateMatches, PRIVACY, privacyNow, remindAt, REPLIES, TESTS_PER_DAY, WAIT, WHATSAPP_PER_MONTH, whatsappNumber, whatsappWording, WRONG_TRIES, WRONG_WINDOW, type Alert, type AlertSettings, type Privacy } from "./alert-rules";
 import { alertsOffered, deliver, emailReady, thankOwner, whatsappFailed, whatsappState } from "./alert-send";
 import { alertsPage, MANIFEST, replyPage, SERVICE_WORKER } from "./alert-views";
 import { currentUser, devLoginAllowed } from "./auth";
 import { createDb, type Tag } from "./db";
 import type { Env } from "./env";
-import { isPaused } from "./free-period";
+import { isPaused, money, zone } from "./free-period";
 import { ICONS } from "./icon";
 import { areKeys, fromBase64url, isPushEndpoint, pushReady } from "./push";
+import { checkPaymentSignature, razorpayCreds } from "./razorpay";
+import { canRenew, renewalByOrder, settleRenewal, startRenewal, yearPrice } from "./renewal";
 import { sha256Hex, TAG_ID_PATTERN, TAG_ID_REGEX, timingSafeEqualStr } from "./util";
 import { isFromMeta, readWebhook, whatsappReady } from "./whatsapp";
 
@@ -20,7 +23,7 @@ const KEY = "[A-Za-z0-9_-]{22}";
 const alerts = new Hono<Env>();
 const adb = (c: Ctx) => createAlertsDb(c.env.DB);
 const db = (c: Ctx) => createDb(c.env.DB);
-const note = (c: Ctx, title: string, text: string, status: 200 | 404 | 410, cta?: { href: string; label: string }) => c.html(accountMessagePage(title, text, { siteOrigin: c.env.SITE_ORIGIN, cta }), status);
+const note = (c: Ctx, title: string, text: string, status: 200 | 202 | 400 | 404 | 410, cta?: { href: string; label: string }) => c.html(accountMessagePage(title, text, { siteOrigin: c.env.SITE_ORIGIN, cta }), status);
 
 /** Settings that count right now: alerts on, and the sticker itself working. */
 export const liveSettings = async (env: Env["Bindings"], tag: Tag): Promise<AlertSettings | null> => {
@@ -174,11 +177,13 @@ alerts.get(PATH, async (c) => {
     sent: { kind: "ok", text: "Test sent. When it arrives, tap “It works”. In WhatsApp, tap any reply." },
     failed: { kind: "err", text: "The test couldn't be sent. Turn notifications on again for this phone, or turn on email, then try once more." },
     limit: { kind: "err", text: "That's all the tests for today. Please try again tomorrow." },
+    renewed: { kind: "ok", text: s?.whatsapp ? "Payment received. WhatsApp alerts are on for another year." : "Payment received. Tick WhatsApp below and save to start getting alerts there." },
     number: { kind: "err", text: "Your WhatsApp number changed while this page was open. Check it below, then save again." },
   };
+  const price = await yearPrice(c.env, tag);
   const found = Object.keys(FLASH).find((k) => k in q);
   const [devices, recent, whatsapp] = await Promise.all([adb(c).devices(user.id), adb(c).recent(tag.id, user.id), whatsappState(c.env, tag, s)]);
-  return c.html(alertsPage(user, tag, { siteOrigin: c.env.SITE_ORIGIN, settings: s, devices, recent, whatsapp, pushKey: pushReady(c.env) ? c.env.VAPID_PUBLIC_KEY : undefined, email: emailReady(c.env), flash: found ? FLASH[found] : undefined }));
+  return c.html(alertsPage(user, tag, { siteOrigin: c.env.SITE_ORIGIN, settings: s, devices, recent, whatsapp, yearly: price ? money(price.amount, price.currency) : undefined, renew: canRenew(tag, s, price), pushKey: pushReady(c.env) ? c.env.VAPID_PUBLIC_KEY : undefined, email: emailReady(c.env), flash: found ? FLASH[found] : undefined }));
 });
 
 alerts.post(PATH, async (c) => {
@@ -188,7 +193,7 @@ alerts.post(PATH, async (c) => {
   const back = (why: string) => c.redirect(`/dashboard/${tag.id}/alerts?${why}=1`, 303);
   const number = whatsappNumber(tag);
   const state = await whatsappState(c.env, tag, s);
-  const wants = f.whatsapp === "1" && (state.ok || state.why === "unverified" || state.why === "month");
+  const wants = f.whatsapp === "1" && (state.ok || ["unverified", "month", "ended"].includes(state.why ?? ""));
   // Permission counts only for the number they were shown.
   if (wants && f.whatsapp_shown !== number) return back("number");
   const next = {
@@ -201,7 +206,8 @@ alerts.post(PATH, async (c) => {
   if (next.whatsapp && !next.push && !next.email && !state.ok && emailReady(c.env)) next.email = true;
   const on = anyOn({ push: +next.push, email: +next.email, whatsapp: +next.whatsapp });
   await adb(c).saveSettings(tag.id, user.id, on ? next : { ...next, privacy: "everyone" });
-  if (!!s?.whatsapp !== wants) await adb(c).addConsent(user.id, tag.id, wants, number, whatsappWording(number), "account");
+  const price = await yearPrice(c.env, tag);
+  if (!!s?.whatsapp !== wants) await adb(c).addConsent(user.id, tag.id, wants, number, whatsappWording(number, price ? money(price.amount, price.currency) : undefined), "account");
   return back(!on ? "off" : f.start ? "on" : "saved");
 });
 
@@ -230,6 +236,56 @@ alerts.post(`${PATH}/unmute`, async (c) => {
   if (page) return page;
   await adb(c).mute(tag.id, user.id, null);
   return c.redirect(`/dashboard/${tag.id}/alerts?saved=1`, 303);
+});
+
+// ------------------------------------------------------------------ another year of WhatsApp
+
+alerts.get(`${PATH}/renew`, async (c) => {
+  const { page, user, tag, s } = await own(c);
+  if (page) return page;
+  const price = await yearPrice(c.env, tag);
+  if (!price || !canRenew(tag, s, price)) return c.redirect(`/dashboard/${tag.id}/alerts`);
+  const until = s!.whatsapp_until!;
+  const ended = until < Date.now();
+  const day = new Date(until).toLocaleDateString("en-IN", { timeZone: zone(tag.time_zone), dateStyle: "long" });
+  return c.html(
+    paymentPage(user, tag, { siteOrigin: c.env.SITE_ORIGIN, keyId: c.env.RAZORPAY_KEY_ID }, {
+      here: `/dashboard/${tag.id}/alerts/renew`,
+      paidUrl: `/dashboard/${tag.id}/alerts?renewed=1`,
+      title: "Renew WhatsApp alerts",
+      heading: html`<h1>Renew WhatsApp alerts</h1>`,
+      price: money(price.amount, price.currency),
+      text: ended ? `Your WhatsApp alerts ended on ${day}. This turns them back on for 1 year from today.` : `Your WhatsApp alerts end on ${day}. This adds 1 year after that date.`,
+      points: [`Up to ${WHATSAPP_PER_MONTH} WhatsApp alerts a month for this sticker.`, "Paid once. Nothing is charged automatically next year.", "Your sticker, phone notifications and email alerts stay free, whether or not you renew."],
+      description: "WhatsApp alerts, 1 year",
+    })
+  );
+});
+alerts.post(`${PATH}/renew/order`, async (c) => {
+  const { page, user, tag, s } = await own(c);
+  if (page) return c.json({ error: "Please sign in again." }, 401);
+  const price = await yearPrice(c.env, tag);
+  if (!price || !canRenew(tag, s, price)) return c.json({ error: "There's nothing to renew for this sticker right now." }, 409);
+  try {
+    const order = await startRenewal(c.env.DB, tag, user.id, price, razorpayCreds(c));
+    return order === "paid" ? c.json({ paid: true }) : c.json({ orderId: order.order_id, amount: order.amount, currency: order.currency });
+  } catch (error) {
+    console.error("Couldn't start renewal", tag.id, error);
+    return c.json({ error: "Couldn't start the payment. Please try again in a moment." }, 502);
+  }
+});
+alerts.post(`${PATH}/renew/confirm`, async (c) => {
+  const { page, tag } = await own(c);
+  if (page) return page;
+  const f = await c.req.parseBody();
+  const proof = { orderId: String(f.razorpay_order_id ?? ""), paymentId: String(f.razorpay_payment_id ?? ""), signature: String(f.razorpay_signature ?? "") };
+  const saved = await renewalByOrder(c.env.DB, proof.orderId);
+  const back = { href: `/dashboard/${tag.id}/alerts`, label: "Back to alerts" };
+  if (!saved || saved.tag_id !== tag.id || !(await checkPaymentSignature(proof, c.env.RAZORPAY_KEY_SECRET))) return note(c, "Payment details don't match", "We couldn't match this payment to your sticker. If money left your account, contact support with your payment ID.", 400, back);
+  const paid = await settleRenewal(c.env.DB, saved, razorpayCreds(c)).catch((error) => (console.error("Renewal not confirmed", saved.order_id, error), false));
+  if (paid) return c.redirect(`/dashboard/${tag.id}/alerts?renewed=1`, 303);
+  // Razorpay sometimes needs a minute. The webhook adds the year when it's ready.
+  return note(c, "Your payment is being confirmed", "This usually takes under a minute, and you don't need to pay again. Your alerts update by themselves.", 202, back);
 });
 
 // ------------------------------------------------------------------ files the phone needs
